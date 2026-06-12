@@ -1,11 +1,18 @@
-"""File-IPC client for the FL Studio control surface.
+"""MIDI-triggered file-IPC client for the FL Studio control surface.
 
-FL Studio's embedded Python sandboxes socket() so we cannot speak TCP.
-Instead, app writes JSON request files into the bridge directory; the
-FL control surface script polls the directory via OnIdle, processes
-each request, and writes JSON response files (atomic via os.replace).
+Architecture:
+  1. App writes request.<uuid>.json into the bridge directory
+  2. App sends a MIDI wake message to FLTune-Midi (loopMIDI virtual port)
+  3. FL's OnMidiMsg fires, the script drains pending request files,
+     dispatches each, writes response.<uuid>.json
+  4. App polls for the response file matching its uuid
 
-See docs/superpowers/specs/2026-06-12-bridge-v0-file-ipc-pivot.md.
+The MIDI wake is required because FL Studio's MIDI scripting subsystem
+only fires script hooks in response to MIDI traffic — OnIdle is never
+called for our script.
+
+See docs/superpowers/specs/2026-06-12-bridge-v0-file-ipc-pivot.md
+and docs/superpowers/specs/2026-06-12-midi-wake-trigger.md.
 """
 from __future__ import annotations
 
@@ -16,6 +23,19 @@ import uuid
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Optional
+
+# mido imports lazily — keeps the import cost out of unit tests that
+# don't need MIDI (they use the FakeFLFilesystem mock that processes
+# requests directly without needing a wake signal).
+_mido = None
+
+
+def _get_mido():
+    global _mido
+    if _mido is None:
+        import mido
+        _mido = mido
+    return _mido
 
 
 class FLClientError(Exception):
@@ -39,6 +59,10 @@ class PluginInfo:
 
 DEFAULT_BRIDGE_SUBPATH = Path("Documents") / "Image-Line" / "FL Studio" / "Settings" / "Hardware" / "FLTune Support"
 
+# Default port name for the wake MIDI port. Windows MIDI typically
+# appends " 0" or " 1" to the loopMIDI port name. We match by prefix.
+DEFAULT_WAKE_PORT_PREFIX = "FLTune-Midi"
+
 
 def _default_bridge_dir() -> Path:
     override = os.environ.get("FLTUNE_BRIDGE_DIR")
@@ -54,10 +78,21 @@ class FLClient:
         bridge_dir: Optional[Path] = None,
         timeout_s: float = 5.0,
         poll_interval_s: float = 0.025,
+        wake_port_prefix: Optional[str] = None,
     ):
         self._bridge_dir = Path(bridge_dir) if bridge_dir else _default_bridge_dir()
         self._timeout = timeout_s
         self._poll = poll_interval_s
+        self._wake_port_prefix = (
+            wake_port_prefix
+            or os.environ.get("FLTUNE_WAKE_PORT")
+            or DEFAULT_WAKE_PORT_PREFIX
+        )
+        # Lazily resolved on first wake. None = unresolved; False = disabled
+        # (we couldn't find the port, but proceed without waking — useful
+        # for tests that use a mock that doesn't need waking).
+        self._wake_port_name: Optional[str] = None
+        self._wake_disabled = False
 
     @property
     def bridge_dir(self) -> Path:
@@ -92,12 +127,16 @@ class FLClient:
         resp_path = self._bridge_dir / f"response.{req_id}.json"
 
         try:
-            # Atomic publication of the request
             req_tmp.write_text(json.dumps(payload), encoding="utf-8")
             os.replace(req_tmp, req_path)
         except OSError as exc:
             self._safe_unlink(req_tmp)
             raise FLClientError(f"Could not write request file: {exc}") from exc
+
+        # Wake FL. Failures here are non-fatal — if no MIDI port is set
+        # up (e.g. running against the test mock), we still poll for a
+        # response and time out gracefully if nothing answers.
+        self._send_wake(req_id)
 
         deadline = time.monotonic() + self._timeout
         try:
@@ -110,12 +149,51 @@ class FLClient:
                 "Is FL Studio running with the FLTune Support control surface enabled?"
             )
         finally:
-            # Best-effort cleanup. On success, response was already read+unlinked.
-            # On timeout, leave any pending request in place — FL may yet process
-            # it; the stale-file sweep on the FL side will clean up eventually.
-            # Always remove the request file we wrote, so a slow FL doesn't
-            # publish a response that lands after we've given up.
             self._safe_unlink(req_path)
+
+    def _send_wake(self, req_id: str) -> None:
+        """Send a tiny MIDI message to wake the FL control surface script.
+
+        Any message works; we use a Control Change so the script can
+        choose to ignore it without it being interpreted as a note.
+        """
+        if self._wake_disabled:
+            return
+        try:
+            mido = _get_mido()
+        except ImportError:
+            # mido not installed — skip wake. Useful for unit tests.
+            self._wake_disabled = True
+            return
+
+        if self._wake_port_name is None:
+            self._wake_port_name = self._find_wake_port(mido)
+            if self._wake_port_name is None:
+                # No FLTune-Midi port found. Disable wakes for the rest
+                # of the client's life so we don't spam logs.
+                self._wake_disabled = True
+                return
+
+        try:
+            with mido.open_output(self._wake_port_name) as port:
+                # CC 1 (mod wheel), value 1, channel 16. Arbitrary —
+                # the FL script ignores the data and just uses the
+                # message as a trigger to scan the bridge dir.
+                msg = mido.Message("control_change", channel=15, control=1, value=1)
+                port.send(msg)
+        except (OSError, IOError, ValueError):
+            # Port disappeared or rtmidi failed — disable wakes.
+            self._wake_disabled = True
+
+    def _find_wake_port(self, mido) -> Optional[str]:
+        try:
+            outputs = mido.get_output_names()
+        except Exception:  # noqa: BLE001
+            return None
+        for name in outputs:
+            if name.startswith(self._wake_port_prefix):
+                return name
+        return None
 
     def _read_response(self, resp_path: Path, req_id: str) -> dict:
         try:
@@ -130,8 +208,6 @@ class FLClient:
         except json.JSONDecodeError as exc:
             raise FLClientError(f"FL returned malformed JSON: {exc}") from exc
 
-        # Round-trip id check — defends against stale response files left over
-        # from prior runs that somehow weren't swept.
         if resp.get("id") != req_id:
             raise FLClientError(
                 f"Response id mismatch: expected {req_id}, got {resp.get('id')}"

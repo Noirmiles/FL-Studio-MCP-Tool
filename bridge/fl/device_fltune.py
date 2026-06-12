@@ -2,19 +2,24 @@
 # url=https://github.com/Noirmiles/FLTuneSupport
 # receiveFrom=
 # supportedDevices=
-"""FL Studio control surface — file-IPC bridge.
+"""FL Studio control surface — MIDI-triggered file-IPC bridge.
 
-FL Studio's embedded Python sandboxes socket() at the C level, so we can't
-host a TCP server. Instead, the app and this script communicate via JSON
-files in the bridge directory (the same folder this script lives in).
+FL Studio's embedded Python sandboxes socket() at the C level (TCP
+impossible) AND FL only fires our hooks in response to incoming MIDI
+traffic (OnIdle is never called for us). So:
+
+  - Data flows through JSON files in the bridge directory
+  - A tiny MIDI wake message from the app fires OnMidiMsg, which is
+    our trigger to scan the bridge dir for pending request files
 
 Protocol:
-  - App writes request.<uuid>.json   (atomic via os.replace)
-  - We see it in our OnIdle callback, process it, write
-    response.<uuid>.json (also atomic), then delete the request
-  - Stale files older than 5 minutes are swept periodically (every ~10 seconds)
+  1. App writes request.<uuid>.json   (atomic via os.replace)
+  2. App sends a MIDI message to FLTune-Midi
+  3. Our OnMidiMsg drains all pending request files, dispatches each,
+     writes response.<uuid>.json (atomic), deletes the request
+  4. App polls for the response file
 
-See docs/superpowers/specs/2026-06-12-bridge-v0-file-ipc-pivot.md.
+Stale files older than 5 minutes are swept on each wake.
 """
 # FL Studio MIDI Scripting API modules (resolved at runtime by FL):
 import mixer       # type: ignore
@@ -26,26 +31,15 @@ import os
 import re
 import time
 
-# This script's folder doubles as the bridge directory: app and FL both
-# know how to find it. FL Studio executes scripts as strings, so __file__
-# is not defined — we reconstruct the path from %USERPROFILE%. If FL ever
-# starts setting __file__ in newer versions, we can switch.
+# Reconstruct the bridge directory from %USERPROFILE%. FL scripts run
+# as exec()'d strings, so __file__ is undefined.
 BRIDGE_DIR = os.path.join(
     os.environ.get("USERPROFILE") or os.path.expanduser("~"),
     "Documents", "Image-Line", "FL Studio", "Settings", "Hardware", "FLTune Support",
 )
 
-# Files older than this in BRIDGE_DIR are swept periodically.
 STALE_AGE_SECONDS = 300
-
 _VALID_ID = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
-
-# Tick counter for periodic stale-file sweep (~10 seconds at 60Hz)
-_tick_count = 0
-_SWEEP_EVERY_N_TICKS = 600
-
-# Set by OnInit; cleared by OnDeInit. Used to short-circuit OnIdle work
-# if the user disables the controller without restarting FL.
 _active = False
 
 
@@ -54,7 +48,7 @@ def OnInit():
     global _active
     _active = True
     _sweep_stale_files()
-    print("[FLTune] file-IPC bridge ready in: %s" % BRIDGE_DIR)
+    print("[FLTune] MIDI-triggered file-IPC bridge ready in: %s" % BRIDGE_DIR)
 
 
 def OnDeInit():
@@ -64,48 +58,56 @@ def OnDeInit():
     print("[FLTune] stopped")
 
 
-def OnIdle():
-    """FL calls this on its main thread roughly every 16ms.
+def OnMidiMsg(event):
+    """ANY incoming MIDI message on the controller's port wakes us up.
 
-    We process at most one request per tick to keep the main thread
-    responsive. Bursts of requests just take a couple extra ticks to drain,
-    which the user can't perceive at 60Hz.
+    The app uses this as a "go check the bridge dir" signal. We don't
+    care what the message is — we drain whatever pending requests are
+    there and write responses.
+
+    Marking the event as handled prevents FL from doing its default
+    interpretation (which would route the wake CC into the FL Studio
+    automation system, possibly bumping a knob).
     """
     if not _active:
         return
+    event.handled = True
     try:
-        _poll_once()
-    except Exception as exc:  # noqa: BLE001 — log + continue, never raise out of OnIdle
-        print("[FLTune] poll error: %s" % exc)
+        _drain_pending_requests()
+    except Exception as exc:  # noqa: BLE001 — log + continue, never raise out of OnMidiMsg
+        print("[FLTune] drain error: %s" % exc)
 
 
-def _poll_once():
-    """Find one pending request and respond to it. Returns silently if none."""
-    global _tick_count
-    _tick_count += 1
-    if _tick_count >= _SWEEP_EVERY_N_TICKS:
-        _tick_count = 0
-        _sweep_stale_files()
+def OnSysEx(event):
+    """SysEx also wakes us — for app implementations that prefer SysEx pings."""
+    if not _active:
+        return
+    try:
+        _drain_pending_requests()
+    except Exception as exc:  # noqa: BLE001
+        print("[FLTune] drain error (sysex): %s" % exc)
 
+
+def _drain_pending_requests():
+    """Process every pending request file the app left in the bridge dir."""
+    _sweep_stale_files()
     try:
         entries = os.listdir(BRIDGE_DIR)
     except OSError as exc:
         print("[FLTune] listdir failed: %s" % exc)
         return
 
-    for name in entries:
+    for name in sorted(entries):
         if not name.startswith("request.") or not name.endswith(".json"):
             continue
         req_path = os.path.join(BRIDGE_DIR, name)
         _process_one_request(req_path, name)
-        return  # one per tick
 
 
 def _process_one_request(req_path, name):
     """Handle a single request file. Always unlinks the request when done,
     even on errors, to prevent infinite retry loops."""
     try:
-        # Read + parse
         try:
             with open(req_path, "r") as f:
                 payload = f.read()
@@ -115,12 +117,10 @@ def _process_one_request(req_path, name):
             return  # unlink in finally
 
         req_id = req.get("id")
-        # Validate the id
         if not isinstance(req_id, str) or not _VALID_ID.match(req_id):
             print("[FLTune] rejected request with invalid id: %r" % req_id)
-            return  # unlink in finally — no response, app will time out
+            return
 
-        # Dispatch + build response
         try:
             resp = _dispatch(req)
         except Exception as exc:  # noqa: BLE001
@@ -128,14 +128,12 @@ def _process_one_request(req_path, name):
             resp = {"status": "error", "message": "internal error: %s" % exc}
         resp["id"] = req_id
 
-        # Serialize + write atomically
         resp_name = "response.%s.json" % req_id
         tmp_path = os.path.join(BRIDGE_DIR, resp_name + ".tmp")
         final_path = os.path.join(BRIDGE_DIR, resp_name)
         try:
             data = json.dumps(resp)
         except (TypeError, ValueError) as exc:
-            # Response not serializable — write a safe error response instead
             data = json.dumps({"id": req_id, "status": "error",
                                "message": "response not serializable: %s" % exc})
 
@@ -146,9 +144,6 @@ def _process_one_request(req_path, name):
         except OSError as exc:
             print("[FLTune] response write failed for %s: %s" % (req_id, exc))
             _safe_unlink(tmp_path)
-            # We still unlink the request in finally — leaving it would cause
-            # the same write failure to repeat at 60Hz. The app will time out
-            # and surface a clear error; it can retry with a new request id.
 
     finally:
         _safe_unlink(req_path)
@@ -161,17 +156,13 @@ def _dispatch(req):
     return {"status": "error", "message": "unknown op: %r" % op}
 
 
-# Note: FL Studio's MIDI Scripting API is not documented as thread-safe.
-# Because we use OnIdle (which fires on FL's main thread, just like
-# OnMidiMsg) all plugins.* / mixer.* calls happen on the safe thread.
-# This is a deliberate upgrade from the original _thread-based design.
 def _get_selected_plugin():
     try:
         track = mixer.trackNumber()
     except Exception as exc:  # noqa: BLE001
         return {"status": "error", "message": "mixer.trackNumber failed: %s" % exc}
 
-    slot = 0  # v0: hardcoded; B will lift this
+    slot = 0
     try:
         name = plugins.getPluginName(track, slot, 0)  # third arg: useFL
     except Exception as exc:  # noqa: BLE001
