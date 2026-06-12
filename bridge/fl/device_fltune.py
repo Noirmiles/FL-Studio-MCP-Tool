@@ -372,8 +372,10 @@ def _get_selected_plugin(req):
     track, slot = _resolve_track_slot(req)
     try:
         name = plugins.getPluginName(track, slot, 0)  # third arg: useFL
-    except Exception as exc:  # noqa: BLE001
-        print("[FLTune] getPluginName failed: %s" % exc)
+    except Exception:  # noqa: BLE001
+        # Common when the focused track has no plugin in the resolved slot.
+        # Downstream treats empty name as "no plugin" and returns plugin_name=None,
+        # so this fires every auto-refresh tick on empty tracks. Silent on purpose.
         name = ""
 
     if not name:
