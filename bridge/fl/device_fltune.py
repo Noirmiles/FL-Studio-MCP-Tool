@@ -333,21 +333,24 @@ def _get_mixer_state(req):
     except Exception as exc:  # noqa: BLE001
         return {"status": "error", "message": "trackCount failed: %s" % exc}
 
-    routing = []
-    for src in range(count):
-        for dst in range(count):
-            if src == dst:
-                continue
-            try:
-                if mixer.getRouteSendActive(src, dst):
-                    routing.append({"src": src, "dst": dst, "level": 1.0})
-            except Exception:  # noqa: BLE001
-                continue
-
     try:
         focused = mixer.trackNumber()
     except Exception:  # noqa: BLE001
         focused = 0
+
+    # Routing: only scan sends FROM the focused track. The full N x N matrix
+    # (~16k FL API calls on a 126-track project) was timing out the 5s
+    # client deadline. Per-track routing can be fetched lazily via the
+    # `get_routing` op when the user selects a different track in the UI.
+    routing = []
+    for dst in range(count):
+        if dst == focused:
+            continue
+        try:
+            if mixer.getRouteSendActive(focused, dst):
+                routing.append({"src": focused, "dst": dst, "level": 1.0})
+        except Exception:  # noqa: BLE001
+            continue
 
     try:
         is_playing = bool(transport.isPlaying())
