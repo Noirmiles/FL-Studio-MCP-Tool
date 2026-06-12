@@ -94,6 +94,11 @@ class FLClient:
         # for tests that use a mock that doesn't need waking).
         self._wake_port_name: Optional[str] = None
         self._wake_disabled = False
+        # The MIDI output port stays open across requests so we don't pay
+        # the open-close cost on every send (rtmidi can fail under rapid
+        # fire when the auto-refresh poll overlaps a slider edit). Lazily
+        # opened by _send_wake.
+        self._wake_port_handle = None
 
     @property
     def bridge_dir(self) -> Path:
@@ -210,16 +215,43 @@ class FLClient:
                 self._wake_disabled = True
                 return
 
-        try:
-            with mido.open_output(self._wake_port_name) as port:
-                # CC 1 (mod wheel), value 1, channel 16. Arbitrary —
-                # the FL script ignores the data and just uses the
-                # message as a trigger to scan the bridge dir.
-                msg = mido.Message("control_change", channel=15, control=1, value=1)
-                port.send(msg)
-        except (OSError, IOError, ValueError):
-            # Port disappeared or rtmidi failed — disable wakes.
-            self._wake_disabled = True
+        # CC 1 (mod wheel), value 1, channel 16. Arbitrary — the FL
+        # script ignores the data and just uses the message as a trigger
+        # to scan the bridge dir.
+        msg = mido.Message("control_change", channel=15, control=1, value=1)
+
+        # Persistent port: open once, reuse for every wake. If the send
+        # fails because the port handle went stale, drop it and reopen
+        # once. Two failures in a row = give up on wakes for this session.
+        for attempt in range(2):
+            if self._wake_port_handle is None:
+                try:
+                    self._wake_port_handle = mido.open_output(self._wake_port_name)
+                except (OSError, IOError, ValueError):
+                    self._wake_port_handle = None
+                    if attempt == 1:
+                        self._wake_disabled = True
+                    continue
+            try:
+                self._wake_port_handle.send(msg)
+                return
+            except (OSError, IOError, ValueError):
+                # Handle went stale — close it, loop will reopen.
+                try:
+                    self._wake_port_handle.close()
+                except Exception:  # noqa: BLE001
+                    pass
+                self._wake_port_handle = None
+        self._wake_disabled = True
+
+    def close(self) -> None:
+        """Release the held MIDI output port. Safe to call multiple times."""
+        if self._wake_port_handle is not None:
+            try:
+                self._wake_port_handle.close()
+            except Exception:  # noqa: BLE001
+                pass
+            self._wake_port_handle = None
 
     def _find_wake_port(self, mido) -> Optional[str]:
         try:
