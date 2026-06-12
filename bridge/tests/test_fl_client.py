@@ -240,3 +240,24 @@ def test_get_track_chain(tmp_path):
     assert chain[0].plugin_name == "Pro-Q 3"
     assert chain[1].slot == 2
     assert chain[1].param_count == 12
+
+
+def test_get_routing(tmp_path):
+    def handler(req):
+        assert req["op"] == "get_routing"
+        assert req["track"] == 3
+        return {
+            "status": "ok",
+            "track": 3,
+            "sends": [
+                {"src": 3, "dst": 125, "level": 1.0},
+                {"src": 3, "dst": 10,  "level": 0.5},
+            ],
+        }
+
+    with FakeFLFilesystem(tmp_path, handler):
+        sends = _client(tmp_path).get_routing(3)
+
+    assert len(sends) == 2
+    assert sends[0].dst == 125
+    assert sends[1].level == 0.5

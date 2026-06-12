@@ -216,6 +216,20 @@ class FLClient:
         except (TypeError, KeyError, ValueError) as exc:
             raise FLClientError(f"FL returned unexpected get_track_chain shape: {exc}") from exc
 
+    def get_routing(self, track: int) -> list[RoutingInfo]:
+        resp = self._request({"op": "get_routing", "track": int(track)})
+        try:
+            return [
+                RoutingInfo(
+                    src=int(r["src"]),
+                    dst=int(r["dst"]),
+                    level=float(r["level"]),
+                )
+                for r in resp.get("sends", [])
+            ]
+        except (TypeError, KeyError, ValueError) as exc:
+            raise FLClientError(f"FL returned unexpected get_routing shape: {exc}") from exc
+
     def _request(self, payload: dict) -> dict:
         if not self._bridge_dir.exists():
             raise FLClientError(
