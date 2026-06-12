@@ -205,6 +205,10 @@ def _dispatch(req):
         return _get_selected_plugin(req)
     if op == "set_param":
         return _set_param(req)
+    if op == "get_all_tracks":
+        return _get_all_tracks(req)
+    if op == "get_track_chain":
+        return _get_track_chain(req)
     return {"status": "error", "message": "unknown op: %r" % op}
 
 
@@ -225,6 +229,54 @@ def _set_param(req):
         return {"status": "error", "message": "setParamValue failed: %s" % exc}
 
     return {"status": "ok"}
+
+
+def _get_all_tracks(req):
+    try:
+        count = mixer.trackCount()
+    except Exception as exc:  # noqa: BLE001
+        return {"status": "error", "message": "trackCount failed: %s" % exc}
+
+    tracks = []
+    for i in range(count):
+        try:
+            tracks.append({
+                "idx": i,
+                "name": mixer.getTrackName(i),
+                "volume": float(mixer.getTrackVolume(i)),
+                "pan": float(mixer.getTrackPan(i)),
+                "muted": bool(mixer.isTrackMuted(i)),
+                "soloed": bool(mixer.isTrackSolo(i)),
+            })
+        except Exception as exc:  # noqa: BLE001
+            print("[FLTune] track %d read failed: %s" % (i, exc))
+            continue
+    return {"status": "ok", "tracks": tracks}
+
+
+def _get_track_chain(req):
+    track = req.get("track")
+    if not isinstance(track, int) or track < 0:
+        return {"status": "error", "message": "track index required and must be >= 0"}
+
+    slots = []
+    for slot in range(10):
+        try:
+            name = plugins.getPluginName(track, slot, 0)
+        except Exception:  # noqa: BLE001
+            name = ""
+        if not name:
+            continue
+        try:
+            count = plugins.getParamCount(track, slot)
+        except Exception:  # noqa: BLE001
+            count = 0
+        slots.append({
+            "slot": slot,
+            "plugin_name": name,
+            "param_count": int(count),
+        })
+    return {"status": "ok", "track": track, "slots": slots}
 
 
 def _get_selected_plugin(req):
