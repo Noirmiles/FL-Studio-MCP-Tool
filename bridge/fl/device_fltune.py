@@ -1,3 +1,7 @@
+# name=FLTune Support
+# url=https://github.com/Noirmiles/FLTuneSupport
+# receiveFrom=
+# supportedDevices=
 """FL Studio control surface that exposes plugin state over localhost TCP.
 
 Installs into <Documents>\\Image-Line\\FL Studio\\Settings\\Hardware\\FLTune Support\\.
