@@ -196,12 +196,25 @@ class FLClient:
         return None
 
     def _read_response(self, resp_path: Path, req_id: str) -> dict:
-        try:
-            raw = resp_path.read_text(encoding="utf-8")
-        except OSError as exc:
-            raise FLClientError(f"Could not read response file: {exc}") from exc
-        finally:
-            self._safe_unlink(resp_path)
+        # FL can't os.replace, so we may catch the response file mid-write.
+        # The FL script terminates a complete response with a newline; we
+        # retry briefly if the body is missing it.
+        raw = ""
+        for _ in range(20):  # ~200ms of retries at 10ms each
+            try:
+                raw = resp_path.read_text(encoding="utf-8")
+            except OSError as exc:
+                self._safe_unlink(resp_path)
+                raise FLClientError(f"Could not read response file: {exc}") from exc
+            if raw.endswith("\n"):
+                break
+            time.sleep(0.010)
+
+        # Best-effort cleanup. FL can't delete this file, so the app must.
+        self._safe_unlink(resp_path)
+
+        if not raw:
+            raise FLClientError("FL wrote an empty response file")
 
         try:
             resp = json.loads(raw)
