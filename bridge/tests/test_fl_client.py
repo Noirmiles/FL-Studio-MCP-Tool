@@ -17,6 +17,7 @@ def test_get_selected_plugin_returns_loaded_plugin(tmp_path):
             "status": "ok",
             "track": 3,
             "slot": 1,
+            "track_name": "Vocals",
             "plugin_name": "FabFilter Pro-Q 3",
             "params": [
                 {"index": 0, "name": "Band 1 Freq", "value": 0.234, "display": "63 Hz"},
@@ -30,10 +31,43 @@ def test_get_selected_plugin_returns_loaded_plugin(tmp_path):
     assert info.plugin_name == "FabFilter Pro-Q 3"
     assert info.track == 3
     assert info.slot == 1
+    assert info.track_name == "Vocals"
     assert info.params == [
         ParamInfo(index=0, name="Band 1 Freq", value=0.234, display="63 Hz"),
         ParamInfo(index=1, name="Band 1 Gain", value=0.500, display="0.0 dB"),
     ]
+
+
+def test_get_selected_plugin_includes_track_name(tmp_path):
+    def handler(req):
+        return {
+            "status": "ok",
+            "track": 3,
+            "slot": 1,
+            "track_name": "Main Vocals",
+            "plugin_name": "FabFilter Pro-Q 3",
+            "params": [],
+        }
+
+    with FakeFLFilesystem(tmp_path, handler):
+        info = _client(tmp_path).get_selected_plugin()
+
+    assert info.track_name == "Main Vocals"
+
+
+def test_get_selected_plugin_track_name_defaults_empty_when_omitted(tmp_path):
+    """Back-compat: older FL bridge responses without track_name should not crash."""
+    def handler(req):
+        return {
+            "status": "ok",
+            "track": 0, "slot": 0,
+            "plugin_name": None, "params": [],
+        }
+
+    with FakeFLFilesystem(tmp_path, handler):
+        info = _client(tmp_path).get_selected_plugin()
+
+    assert info.track_name == ""
 
 
 def test_get_selected_plugin_back_compat_when_display_field_omitted(tmp_path):

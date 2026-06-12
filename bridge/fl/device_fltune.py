@@ -378,11 +378,17 @@ def _get_selected_plugin(req):
         # so this fires every auto-refresh tick on empty tracks. Silent on purpose.
         name = ""
 
+    try:
+        track_name = mixer.getTrackName(track)
+    except Exception:  # noqa: BLE001
+        track_name = ""
+
     if not name:
         return {
             "status": "ok",
             "track": track,
             "slot": slot,
+            "track_name": track_name,
             "plugin_name": None,
             "params": [],
         }
@@ -424,6 +430,7 @@ def _get_selected_plugin(req):
         "status": "ok",
         "track": track,
         "slot": slot,
+        "track_name": track_name,
         "plugin_name": name,
         "params": params,
     }

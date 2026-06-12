@@ -68,3 +68,11 @@ def test_dispatch_get_mixer_state(fl):
     assert len(resp["master_chain"]) == 1
     assert resp["master_chain"][0]["plugin_name"] == "Pro-L 2"
     assert {"src": 3, "dst": 0, "level": 1.0} in resp["routing"]
+
+
+def test_dispatch_get_selected_plugin_includes_track_name(fl):
+    # FakeMixer has track 3 named "Vocals" in its _track_names dict.
+    # FakePlugins has track 3 / slot 0 = "Pro-Q 3" with 24 params.
+    resp = fl._dispatch({"op": "get_selected_plugin", "track": 3, "slot": 0})
+    assert resp["status"] == "ok"
+    assert resp["track_name"] == "Vocals"

@@ -56,6 +56,7 @@ class PluginInfo:
     slot: Optional[int]
     plugin_name: Optional[str]
     params: list[ParamInfo]
+    track_name: str = ""
 
 
 @dataclass(frozen=True)
@@ -161,6 +162,7 @@ class FLClient:
                     )
                     for p in resp.get("params", [])
                 ],
+                track_name=resp.get("track_name", ""),
             )
         except (TypeError, KeyError, ValueError) as exc:
             raise FLClientError(f"FL returned unexpected response shape: {exc}") from exc
