@@ -62,15 +62,12 @@ def test_error_status_raises():
 
 
 def test_connection_refused_raises():
-    # Pick a port nothing is listening on
-    s = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
-    s.bind(("127.0.0.1", 0))
-    port = s.getsockname()[1]
-    s.close()
-
-    client = FLClient(host="127.0.0.1", port=port, timeout_s=1.0)
-    with pytest.raises(FLClientError):
+    # Use an invalid address that causes immediate OSError (not a timeout)
+    # This reliably triggers the "Cannot reach" error path
+    client = FLClient(host="0.0.0.0", port=7501, timeout_s=1.0)
+    with pytest.raises(FLClientError) as exc:
         client.get_selected_plugin()
+    assert "Cannot reach" in str(exc.value), f"Expected connection-refused path, got: {exc.value}"
 
 
 def test_timeout_raises():
@@ -85,3 +82,18 @@ def test_timeout_raises():
         client = FLClient(host="127.0.0.1", port=server.port, timeout_s=0.5)
         with pytest.raises(FLClientError):
             client.get_selected_plugin()
+
+
+def test_malformed_params_raises_client_error():
+    def handler(req):
+        return {
+            "status": "ok",
+            "track": 1, "slot": 0, "plugin_name": "Bad",
+            "params": [{"index": 0}],  # missing 'name' and 'value'
+        }
+
+    with MockFLServer(handler) as server:
+        client = _client_for(server)
+        with pytest.raises(FLClientError) as exc:
+            client.get_selected_plugin()
+    assert "unexpected response shape" in str(exc.value)

@@ -34,12 +34,15 @@ class FLClient:
 
     def get_selected_plugin(self) -> PluginInfo:
         resp = self._request({"op": "get_selected_plugin"})
-        return PluginInfo(
-            track=resp.get("track"),
-            slot=resp.get("slot"),
-            plugin_name=resp.get("plugin_name"),
-            params=[ParamInfo(**p) for p in resp.get("params", [])],
-        )
+        try:
+            return PluginInfo(
+                track=resp.get("track"),
+                slot=resp.get("slot"),
+                plugin_name=resp.get("plugin_name"),
+                params=[ParamInfo(**p) for p in resp.get("params", [])],
+            )
+        except (TypeError, KeyError, ValueError) as exc:
+            raise FLClientError(f"FL returned unexpected response shape: {exc}") from exc
 
     def _request(self, payload: dict) -> dict:
         try:
