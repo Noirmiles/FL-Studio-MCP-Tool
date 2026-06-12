@@ -49,6 +49,11 @@ def OnDeInit():
         print("[FLTune] stopped")
 
 
+# Note: FL Studio's MIDI Scripting API is not documented as thread-safe.
+# This server calls plugins.* / mixer.* from handler threads (the GIL
+# serializes them in practice). For v0 this is an accepted risk; if we
+# see stale reads or crashes, milestone B will move FL queries onto an
+# OnIdle-drained queue running on FL's main thread.
 def _serve():
     while True:
         try:
@@ -95,7 +100,8 @@ def _get_selected_plugin():
     slot = 0  # v0: hardcoded; B will lift this
     try:
         name = plugins.getPluginName(track, slot, 0)  # third arg: useFL
-    except Exception:
+    except Exception as exc:
+        print(f"[FLTune] getPluginName failed: {exc}")
         name = ""
 
     if not name:
@@ -117,7 +123,8 @@ def _get_selected_plugin():
         try:
             pname = plugins.getParamName(i, track, slot)
             pvalue = plugins.getParamValue(i, track, slot)
-        except Exception:
+        except Exception as exc:
+            print(f"[FLTune] param {i} read failed: {exc}")
             continue
         params.append({"index": i, "name": pname, "value": float(pvalue)})
 
