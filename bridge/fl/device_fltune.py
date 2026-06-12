@@ -262,7 +262,20 @@ def _get_selected_plugin(req):
         # about the named ones (the actual knobs the user sees).
         if not pname or not pname.strip():
             continue
-        params.append({"index": i, "name": pname, "value": float(pvalue)})
+        # Display string (e.g. "63 Hz" or "-12.4 dB"). Optional — some plugins
+        # don't implement it cleanly. Fall back to empty string.
+        try:
+            pdisplay = plugins.getParamValueString(i, track, slot)
+        except Exception:
+            pdisplay = ""
+        if pdisplay is None:
+            pdisplay = ""
+        params.append({
+            "index": i,
+            "name": pname,
+            "value": float(pvalue),
+            "display": str(pdisplay),
+        })
 
     return {
         "status": "ok",

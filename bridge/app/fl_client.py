@@ -47,6 +47,7 @@ class ParamInfo:
     index: int
     name: str
     value: float
+    display: str = ""
 
 
 @dataclass(frozen=True)
@@ -112,7 +113,15 @@ class FLClient:
                 track=resp.get("track"),
                 slot=resp.get("slot"),
                 plugin_name=resp.get("plugin_name"),
-                params=[ParamInfo(**p) for p in resp.get("params", [])],
+                params=[
+                    ParamInfo(
+                        index=p["index"],
+                        name=p["name"],
+                        value=p["value"],
+                        display=p.get("display", ""),  # back-compat
+                    )
+                    for p in resp.get("params", [])
+                ],
             )
         except (TypeError, KeyError, ValueError) as exc:
             raise FLClientError(f"FL returned unexpected response shape: {exc}") from exc

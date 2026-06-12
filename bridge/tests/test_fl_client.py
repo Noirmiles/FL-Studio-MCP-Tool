@@ -18,8 +18,8 @@ def test_get_selected_plugin_returns_loaded_plugin(tmp_path):
             "slot": 1,
             "plugin_name": "FabFilter Pro-Q 3",
             "params": [
-                {"index": 0, "name": "Band 1 Freq", "value": 0.234},
-                {"index": 1, "name": "Band 1 Gain", "value": 0.500},
+                {"index": 0, "name": "Band 1 Freq", "value": 0.234, "display": "63 Hz"},
+                {"index": 1, "name": "Band 1 Gain", "value": 0.500, "display": "0.0 dB"},
             ],
         }
 
@@ -30,9 +30,24 @@ def test_get_selected_plugin_returns_loaded_plugin(tmp_path):
     assert info.track == 3
     assert info.slot == 1
     assert info.params == [
-        ParamInfo(index=0, name="Band 1 Freq", value=0.234),
-        ParamInfo(index=1, name="Band 1 Gain", value=0.500),
+        ParamInfo(index=0, name="Band 1 Freq", value=0.234, display="63 Hz"),
+        ParamInfo(index=1, name="Band 1 Gain", value=0.500, display="0.0 dB"),
     ]
+
+
+def test_get_selected_plugin_back_compat_when_display_field_omitted(tmp_path):
+    def handler(req):
+        return {
+            "status": "ok",
+            "track": 0, "slot": 0,
+            "plugin_name": "Old",
+            "params": [{"index": 0, "name": "Knob", "value": 0.5}],  # no display
+        }
+
+    with FakeFLFilesystem(tmp_path, handler):
+        info = _client(tmp_path).get_selected_plugin()
+
+    assert info.params[0].display == ""
 
 
 def test_get_selected_plugin_returns_empty_when_no_plugin(tmp_path):
