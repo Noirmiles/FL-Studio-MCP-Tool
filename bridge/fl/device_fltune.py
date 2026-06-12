@@ -207,6 +207,8 @@ def _dispatch(req):
         return _get_selected_plugin(req)
     if op == "set_param":
         return _set_param(req)
+    if op == "step_param":
+        return _step_param(req)
     if op == "get_all_tracks":
         return _get_all_tracks(req)
     if op == "get_track_chain":
@@ -231,48 +233,86 @@ def _set_param(req):
     if not (0.0 <= value <= 1.0):
         return {"status": "error", "message": "value must be 0.0..1.0"}
 
-    # DIAGNOSTIC — confirm what's actually at the target track/slot.
+    # FL 2025 expects (value, paramIndex, track, slot) — NOT the
+    # (value, paramIndex, slot, track) order shown in some legacy docs.
+    # Verified empirically on 2026-06-12 via the multi-candidate probe.
     try:
-        actual = plugins.getPluginName(track, slot, 0)
+        plugins.setParamValue(value, param_index, track, slot)
+    except Exception as exc:  # noqa: BLE001
+        return {"status": "error", "message": "setParamValue failed: %s" % exc}
+
+    return {"status": "ok"}
+
+
+def _step_param(req):
+    """Walk a param value up or down until its display string changes.
+
+    Used for discrete (enum) params like "HARD"/"SOFT" or toggles, where
+    the underlying float→display mapping isn't 1:1 with our 0..1 slider.
+    Probes in 0.02 increments (50 iterations covers the full 0..1 range).
+    Returns the new value + display so the app updates without a re-read.
+    """
+    track, slot = _resolve_track_slot(req)
+    try:
+        param_index = int(req.get("param_index"))
+        direction = int(req.get("direction"))  # +1 or -1
+    except (TypeError, ValueError) as exc:
+        return {"status": "error", "message": "bad param_index or direction: %s" % exc}
+    if direction not in (-1, 1):
+        return {"status": "error", "message": "direction must be -1 or +1"}
+
+    try:
+        cur_value = float(plugins.getParamValue(param_index, track, slot))
+    except Exception as exc:  # noqa: BLE001
+        return {"status": "error", "message": "getParamValue failed: %s" % exc}
+    try:
+        cur_display = plugins.getParamValueString(param_index, track, slot)
     except Exception:  # noqa: BLE001
-        actual = "<getPluginName threw>"
-    print("[FLTune] set_param: track=%d slot=%d param=%d value=%.3f plugin_at_target=%r" % (
-        track, slot, param_index, value, actual,
-    ))
+        cur_display = ""
 
-    # FL Studio's plugins.setParamValue signature has shifted between FL
-    # versions and the read/write arg orders differ across the docs.  Try
-    # the known forms in priority order; the first that doesn't throw and
-    # actually moves the param value is the right one for this FL build.
-    # We confirm success by reading the param value back after the write.
-    candidates = [
-        ("slot_then_track", (value, param_index, slot, track)),
-        ("track_then_slot", (value, param_index, track, slot)),
-        # 1-indexed slot (some FL builds appear to use visual slot numbering
-        # for writes even when reads are 0-indexed).
-        ("1idx_slot_then_track", (value, param_index, slot + 1, track)),
-    ]
-
-    last_exc = None
-    for label, args in candidates:
+    step = 0.02 * direction
+    candidate = cur_value
+    for _ in range(50):
+        candidate = max(0.0, min(1.0, candidate + step))
+        if candidate == cur_value:
+            # Hit the 0.0 / 1.0 boundary without finding a different display.
+            return {
+                "status": "ok",
+                "value": cur_value,
+                "display": cur_display,
+                "changed": False,
+            }
         try:
-            plugins.setParamValue(*args)
-        except Exception as exc:  # noqa: BLE001
-            last_exc = exc
-            print("[FLTune] setParamValue %s threw: %s" % (label, exc))
-            continue
-        # Read back to confirm the write actually landed.
-        try:
-            new_value = plugins.getParamValue(param_index, track, slot)
+            plugins.setParamValue(candidate, param_index, slot, track)
         except Exception:  # noqa: BLE001
-            new_value = None
-        if new_value is not None and abs(float(new_value) - value) < 0.01:
-            print("[FLTune] setParamValue OK via %s (readback=%.3f)" % (label, new_value))
-            return {"status": "ok"}
-        else:
-            print("[FLTune] setParamValue %s did not move value (readback=%r)" % (label, new_value))
-
-    return {"status": "error", "message": "setParamValue failed: %s" % (last_exc or "no candidate moved the value")}
+            return {
+                "status": "ok",
+                "value": cur_value,
+                "display": cur_display,
+                "changed": False,
+            }
+        try:
+            new_display = plugins.getParamValueString(param_index, track, slot)
+        except Exception:  # noqa: BLE001
+            new_display = ""
+        if new_display != cur_display:
+            return {
+                "status": "ok",
+                "value": candidate,
+                "display": new_display,
+                "changed": True,
+            }
+    # Iteration cap hit — restore and report no change.
+    try:
+        plugins.setParamValue(cur_value, param_index, slot, track)
+    except Exception:  # noqa: BLE001
+        pass
+    return {
+        "status": "ok",
+        "value": cur_value,
+        "display": cur_display,
+        "changed": False,
+    }
 
 
 def _get_all_tracks(req):

@@ -65,8 +65,12 @@ def test_dispatch_get_mixer_state(fl):
     assert resp["is_playing"] is False
     assert resp["tempo"] == 140.0
     assert len(resp["tracks"]) == 126
-    assert len(resp["master_chain"]) == 1
-    assert resp["master_chain"][0]["plugin_name"] == "Pro-L 2"
+    # Master chain has Pro-L 2 at slot 0 plus a FakeSpreader at slot 9
+    # (the latter is scaffolding for step_param tests).
+    assert len(resp["master_chain"]) == 2
+    by_slot = {s["slot"]: s for s in resp["master_chain"]}
+    assert by_slot[0]["plugin_name"] == "Pro-L 2"
+    assert by_slot[9]["plugin_name"] == "FakeSpreader"
     assert {"src": 3, "dst": 0, "level": 1.0} in resp["routing"]
 
 
@@ -76,3 +80,39 @@ def test_dispatch_get_selected_plugin_includes_track_name(fl):
     resp = fl._dispatch({"op": "get_selected_plugin", "track": 3, "slot": 0})
     assert resp["status"] == "ok"
     assert resp["track_name"] == "Vocals"
+
+
+def test_dispatch_step_param_walks_until_display_changes(fl):
+    # FakePlugins seeds (0, 9, 0) at value 0.0 → display "HARD".
+    # Stepping +1 should walk past 0.5 and the display should flip to "SOFT".
+    resp = fl._dispatch({
+        "op": "step_param", "track": 0, "slot": 9,
+        "param_index": 0, "direction": 1,
+    })
+    assert resp["status"] == "ok"
+    assert resp["display"] == "SOFT"
+    assert resp["changed"] is True
+    assert resp["value"] > 0.4  # walked past the 0.5 boundary
+
+
+def test_dispatch_step_param_boundary_no_change(fl):
+    # Force value to 0.0, then step -1 — already at the floor, no flip possible.
+    fl._dispatch({
+        "op": "set_param", "track": 0, "slot": 9,
+        "param_index": 0, "value": 0.0,
+    })
+    resp = fl._dispatch({
+        "op": "step_param", "track": 0, "slot": 9,
+        "param_index": 0, "direction": -1,
+    })
+    assert resp["status"] == "ok"
+    assert resp["changed"] is False
+    assert resp["display"] == "HARD"
+
+
+def test_dispatch_step_param_rejects_bad_direction(fl):
+    resp = fl._dispatch({
+        "op": "step_param", "track": 0, "slot": 9,
+        "param_index": 0, "direction": 0,
+    })
+    assert resp["status"] == "error"
