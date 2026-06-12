@@ -27,9 +27,13 @@ import re
 import time
 
 # This script's folder doubles as the bridge directory: app and FL both
-# know how to find it (the app uses %USERPROFILE%\Documents\Image-Line\...
-# the FL script uses __file__).
-BRIDGE_DIR = os.path.dirname(os.path.abspath(__file__))
+# know how to find it. FL Studio executes scripts as strings, so __file__
+# is not defined — we reconstruct the path from %USERPROFILE%. If FL ever
+# starts setting __file__ in newer versions, we can switch.
+BRIDGE_DIR = os.path.join(
+    os.environ.get("USERPROFILE") or os.path.expanduser("~"),
+    "Documents", "Image-Line", "FL Studio", "Settings", "Hardware", "FLTune Support",
+)
 
 # Files older than this in BRIDGE_DIR are swept periodically.
 STALE_AGE_SECONDS = 300
