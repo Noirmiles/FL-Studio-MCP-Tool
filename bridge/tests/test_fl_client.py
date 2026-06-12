@@ -86,3 +86,36 @@ def test_malformed_params_raises_client_error(tmp_path):
             _client(tmp_path).get_selected_plugin()
 
     assert "unexpected response shape" in str(exc.value)
+
+
+def test_set_param_succeeds(tmp_path):
+    received = []
+    def handler(req):
+        received.append(req)
+        return {"status": "ok"}
+
+    with FakeFLFilesystem(tmp_path, handler):
+        _client(tmp_path).set_param(5, 0.732)
+
+    assert len(received) == 1
+    assert received[0]["op"] == "set_param"
+    assert received[0]["param_index"] == 5
+    assert received[0]["value"] == 0.732
+
+
+def test_set_param_out_of_range_raises_value_error(tmp_path):
+    # Local validation — must NOT contact FL
+    client = FLClient(bridge_dir=tmp_path, timeout_s=1.0)
+    with pytest.raises(ValueError) as exc:
+        client.set_param(0, 1.5)
+    assert "0.0" in str(exc.value) or "[0.0, 1.0]" in str(exc.value)
+
+
+def test_set_param_error_response_raises_client_error(tmp_path):
+    def handler(req):
+        return {"status": "error", "message": "param 5 not found"}
+
+    with FakeFLFilesystem(tmp_path, handler):
+        with pytest.raises(FLClientError) as exc:
+            _client(tmp_path).set_param(5, 0.5)
+    assert "param 5 not found" in str(exc.value)

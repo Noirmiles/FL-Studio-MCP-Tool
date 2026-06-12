@@ -172,7 +172,32 @@ def _dispatch(req):
     op = req.get("op")
     if op == "get_selected_plugin":
         return _get_selected_plugin()
+    if op == "set_param":
+        return _set_param(req)
     return {"status": "error", "message": "unknown op: %r" % op}
+
+
+def _set_param(req):
+    try:
+        track = mixer.trackNumber()
+    except Exception as exc:
+        return {"status": "error", "message": "mixer.trackNumber failed: %s" % exc}
+    slot = 0  # focus model, same as get_selected_plugin
+
+    try:
+        param_index = int(req.get("param_index"))
+        value = float(req.get("value"))
+    except (TypeError, ValueError) as exc:
+        return {"status": "error", "message": "bad param_index or value: %s" % exc}
+    if not (0.0 <= value <= 1.0):
+        return {"status": "error", "message": "value must be 0.0..1.0"}
+
+    try:
+        plugins.setParamValue(value, param_index, slot, track)
+    except Exception as exc:
+        return {"status": "error", "message": "setParamValue failed: %s" % exc}
+
+    return {"status": "ok"}
 
 
 def _get_selected_plugin():
@@ -209,6 +234,11 @@ def _get_selected_plugin():
             pvalue = plugins.getParamValue(i, track, slot)
         except Exception as exc:  # noqa: BLE001
             print("[FLTune] param %d read failed: %s" % (i, exc))
+            continue
+        # Filter automation-slot noise — most Waves plugins expose thousands
+        # of unnamed parameters for the FL automation system. We only care
+        # about the named ones (the actual knobs the user sees).
+        if not pname or not pname.strip():
             continue
         params.append({"index": i, "name": pname, "value": float(pvalue)})
 

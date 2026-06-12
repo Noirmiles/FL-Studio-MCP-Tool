@@ -110,6 +110,15 @@ class FLClient:
         except (TypeError, KeyError, ValueError) as exc:
             raise FLClientError(f"FL returned unexpected response shape: {exc}") from exc
 
+    def set_param(self, param_index: int, value: float) -> None:
+        if not (0.0 <= value <= 1.0):
+            raise ValueError(f"value must be in [0.0, 1.0], got {value}")
+        self._request({
+            "op": "set_param",
+            "param_index": int(param_index),
+            "value": float(value),
+        })
+
     def _request(self, payload: dict) -> dict:
         if not self._bridge_dir.exists():
             raise FLClientError(
