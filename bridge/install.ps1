@@ -29,8 +29,8 @@ Write-Host ""
 Write-Host "Installed: $dst" -ForegroundColor Green
 Write-Host ""
 Write-Host "Next steps:" -ForegroundColor Cyan
-Write-Host "  1. Restart FL Studio (a fresh launch is required — reopening MIDI settings is not enough)."
+Write-Host "  1. Restart FL Studio (a fresh launch is required - reopening MIDI settings is not enough)."
 Write-Host "  2. Ctrl+F10 -> MIDI settings."
-Write-Host "  3. Enable a MIDI Input port (use loopMIDI if you don't have a physical controller — see fl\INSTALL.md)."
+Write-Host "  3. Enable a MIDI Input port (use loopMIDI if you don't have a physical controller - see fl\INSTALL.md)."
 Write-Host "  4. In the Controller type dropdown for that input, select 'FLTune Support'."
-Write-Host "  5. View -> Script output should show: [FLTune] listening on 127.0.0.1:7501"
+Write-Host "  5. View -> Script output should show: [FLTune] file-IPC bridge ready in: ..."
