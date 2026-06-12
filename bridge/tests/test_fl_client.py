@@ -1,18 +1,17 @@
-import socket
-
 import pytest
 
-from app.fl_client import FLClient, FLClientError, PluginInfo, ParamInfo
-from tests.mock_fl_server import MockFLServer
+from app.fl_client import FLClient, FLClientError, ParamInfo, PluginInfo
+from tests.fake_fl_filesystem import FakeFLFilesystem
 
 
-def _client_for(server: MockFLServer) -> FLClient:
-    return FLClient(host="127.0.0.1", port=server.port, timeout_s=2.0)
+def _client(tmp_path, timeout_s=2.0):
+    return FLClient(bridge_dir=tmp_path, timeout_s=timeout_s, poll_interval_s=0.005)
 
 
-def test_get_selected_plugin_returns_loaded_plugin():
+def test_get_selected_plugin_returns_loaded_plugin(tmp_path):
     def handler(req):
-        assert req == {"op": "get_selected_plugin"}
+        assert req["op"] == "get_selected_plugin"
+        assert "id" in req
         return {
             "status": "ok",
             "track": 3,
@@ -24,9 +23,8 @@ def test_get_selected_plugin_returns_loaded_plugin():
             ],
         }
 
-    with MockFLServer(handler) as server:
-        client = _client_for(server)
-        info = client.get_selected_plugin()
+    with FakeFLFilesystem(tmp_path, handler):
+        info = _client(tmp_path).get_selected_plugin()
 
     assert info.plugin_name == "FabFilter Pro-Q 3"
     assert info.track == 3
@@ -37,54 +35,45 @@ def test_get_selected_plugin_returns_loaded_plugin():
     ]
 
 
-def test_get_selected_plugin_returns_empty_when_no_plugin():
+def test_get_selected_plugin_returns_empty_when_no_plugin(tmp_path):
     def handler(req):
         return {"status": "ok", "track": 0, "slot": 0, "plugin_name": None, "params": []}
 
-    with MockFLServer(handler) as server:
-        client = _client_for(server)
-        info = client.get_selected_plugin()
+    with FakeFLFilesystem(tmp_path, handler):
+        info = _client(tmp_path).get_selected_plugin()
 
     assert info.plugin_name is None
     assert info.params == []
 
 
-def test_error_status_raises():
+def test_error_status_raises(tmp_path):
     def handler(req):
         return {"status": "error", "message": "no FL session"}
 
-    with MockFLServer(handler) as server:
-        client = _client_for(server)
+    with FakeFLFilesystem(tmp_path, handler):
         with pytest.raises(FLClientError) as exc:
-            client.get_selected_plugin()
+            _client(tmp_path).get_selected_plugin()
 
     assert "no FL session" in str(exc.value)
 
 
-def test_connection_refused_raises():
-    # Use an invalid address that causes immediate OSError (not a timeout)
-    # This reliably triggers the "Cannot reach" error path
-    client = FLClient(host="0.0.0.0", port=7501, timeout_s=1.0)
+def test_bridge_dir_missing_raises(tmp_path):
+    missing = tmp_path / "does-not-exist"
+    client = FLClient(bridge_dir=missing, timeout_s=1.0)
     with pytest.raises(FLClientError) as exc:
         client.get_selected_plugin()
-    assert "Cannot reach" in str(exc.value), f"Expected connection-refused path, got: {exc.value}"
+    assert "does not exist" in str(exc.value) or "not exist" in str(exc.value)
 
 
-def test_timeout_raises():
-    # Handler sleeps longer than the client's timeout
-    import time
-
-    def slow(req):
-        time.sleep(2.0)
-        return {"status": "ok", "plugin_name": None, "params": []}
-
-    with MockFLServer(slow) as server:
-        client = FLClient(host="127.0.0.1", port=server.port, timeout_s=0.5)
-        with pytest.raises(FLClientError):
-            client.get_selected_plugin()
+def test_timeout_raises_when_no_responder(tmp_path):
+    # Bridge dir exists, but no FakeFLFilesystem is running to answer.
+    client = FLClient(bridge_dir=tmp_path, timeout_s=0.3, poll_interval_s=0.01)
+    with pytest.raises(FLClientError) as exc:
+        client.get_selected_plugin()
+    assert "Timed out" in str(exc.value) or "timed out" in str(exc.value).lower()
 
 
-def test_malformed_params_raises_client_error():
+def test_malformed_params_raises_client_error(tmp_path):
     def handler(req):
         return {
             "status": "ok",
@@ -92,8 +81,8 @@ def test_malformed_params_raises_client_error():
             "params": [{"index": 0}],  # missing 'name' and 'value'
         }
 
-    with MockFLServer(handler) as server:
-        client = _client_for(server)
+    with FakeFLFilesystem(tmp_path, handler):
         with pytest.raises(FLClientError) as exc:
-            client.get_selected_plugin()
+            _client(tmp_path).get_selected_plugin()
+
     assert "unexpected response shape" in str(exc.value)
