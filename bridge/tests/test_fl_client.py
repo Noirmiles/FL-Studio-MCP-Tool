@@ -308,6 +308,43 @@ def test_get_tempo(tmp_path):
     assert bpm == 140.0
 
 
+def test_step_param_request_and_response(tmp_path):
+    def handler(req):
+        assert req["op"] == "step_param"
+        assert req["param_index"] == 3
+        assert req["direction"] == 1
+        return {
+            "status": "ok",
+            "value": 0.55,
+            "display": "SOFT",
+            "changed": True,
+        }
+    with FakeFLFilesystem(tmp_path, handler):
+        value, display, changed = _client(tmp_path).step_param(3, 1)
+    assert value == 0.55
+    assert display == "SOFT"
+    assert changed is True
+
+
+def test_step_param_rejects_bad_direction(tmp_path):
+    with pytest.raises(ValueError):
+        _client(tmp_path).step_param(3, 0)
+
+
+def test_step_param_with_explicit_track_slot(tmp_path):
+    received = []
+    def handler(req):
+        received.append(req)
+        return {"status": "ok", "value": 0.4, "display": "HARD", "changed": False}
+
+    with FakeFLFilesystem(tmp_path, handler):
+        _client(tmp_path).step_param(0, -1, track=0, slot=9)
+
+    assert received[0]["track"] == 0
+    assert received[0]["slot"] == 9
+    assert received[0]["direction"] == -1
+
+
 def test_get_mixer_state(tmp_path):
     def handler(req):
         assert req["op"] == "get_mixer_state"

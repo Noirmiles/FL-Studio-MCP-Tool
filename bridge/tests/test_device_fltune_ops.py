@@ -116,3 +116,22 @@ def test_dispatch_step_param_rejects_bad_direction(fl):
         "param_index": 0, "direction": 0,
     })
     assert resp["status"] == "error"
+
+
+def test_dispatch_step_param_uses_locked_setparamvalue_signature(fl):
+    """Regression guard: _step_param must call setParamValue with the
+    locked (value, paramIndex, track, slot) ordering — same as _set_param.
+    A swapped order writes to the wrong (track, slot) cell, breaking on
+    real FL even though earlier fake versions matched the swap."""
+    import sys
+    plugins = sys.modules["plugins"]
+    # Seed a known cell.
+    plugins.setParamValue(0.0, 0, 0, 9)  # (value, param, track=0, slot=9)
+    fl._dispatch({
+        "op": "step_param", "track": 0, "slot": 9,
+        "param_index": 0, "direction": 1,
+    })
+    # The walked value should land at (track=0, slot=9, param=0) — the
+    # cell our seed used. Wrong arg order would land at (9, 0, 0) instead.
+    assert (0, 9, 0) in plugins._param_state
+    assert plugins._param_state[(0, 9, 0)] >= 0.5  # walked past the SOFT boundary

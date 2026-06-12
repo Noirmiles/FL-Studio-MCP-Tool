@@ -283,7 +283,7 @@ def _step_param(req):
                 "changed": False,
             }
         try:
-            plugins.setParamValue(candidate, param_index, slot, track)
+            plugins.setParamValue(candidate, param_index, track, slot)
         except Exception:  # noqa: BLE001
             return {
                 "status": "ok",
@@ -304,7 +304,7 @@ def _step_param(req):
             }
     # Iteration cap hit — restore and report no change.
     try:
-        plugins.setParamValue(cur_value, param_index, slot, track)
+        plugins.setParamValue(cur_value, param_index, track, slot)
     except Exception:  # noqa: BLE001
         pass
     return {

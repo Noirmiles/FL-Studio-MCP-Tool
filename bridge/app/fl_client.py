@@ -187,6 +187,36 @@ class FLClient:
             payload["slot"] = slot
         self._request(payload)
 
+    def step_param(
+        self,
+        param_index: int,
+        direction: int,
+        track: Optional[int] = None,
+        slot: Optional[int] = None,
+    ) -> tuple[float, str, bool]:
+        """Walk the param in `direction` (+1 or -1) until its display changes.
+        Returns (new_value, new_display, changed)."""
+        if direction not in (-1, 1):
+            raise ValueError(f"direction must be -1 or +1, got {direction}")
+        payload: dict = {
+            "op": "step_param",
+            "param_index": int(param_index),
+            "direction": int(direction),
+        }
+        if track is not None:
+            payload["track"] = track
+        if slot is not None:
+            payload["slot"] = slot
+        resp = self._request(payload)
+        try:
+            return (
+                float(resp["value"]),
+                str(resp.get("display", "")),
+                bool(resp.get("changed", False)),
+            )
+        except (TypeError, KeyError, ValueError) as exc:
+            raise FLClientError(f"FL returned unexpected step_param shape: {exc}") from exc
+
     def get_all_tracks(self) -> list[TrackInfo]:
         resp = self._request({"op": "get_all_tracks"})
         try:
