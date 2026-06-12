@@ -195,3 +195,25 @@ def test_dataclass_shapes_exist():
     assert m.tracks[0].name == "Vocals"
     assert m.master_chain[0].plugin_name == "Pro-Q 3"
     assert m.routing[0].dst == 125
+
+
+def test_get_all_tracks(tmp_path):
+    def handler(req):
+        assert req["op"] == "get_all_tracks"
+        return {
+            "status": "ok",
+            "tracks": [
+                {"idx": 0, "name": "Master", "volume": 0.78, "pan": 0.5, "muted": False, "soloed": False},
+                {"idx": 1, "name": "Kick",   "volume": 0.65, "pan": 0.5, "muted": False, "soloed": False},
+                {"idx": 2, "name": "Bass",   "volume": 0.70, "pan": 0.5, "muted": False, "soloed": False},
+            ],
+        }
+
+    with FakeFLFilesystem(tmp_path, handler):
+        tracks = _client(tmp_path).get_all_tracks()
+
+    assert len(tracks) == 3
+    assert tracks[0].idx == 0
+    assert tracks[0].name == "Master"
+    assert tracks[1].name == "Kick"
+    assert tracks[2].volume == 0.70

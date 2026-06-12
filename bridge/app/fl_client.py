@@ -185,6 +185,23 @@ class FLClient:
             payload["slot"] = slot
         self._request(payload)
 
+    def get_all_tracks(self) -> list[TrackInfo]:
+        resp = self._request({"op": "get_all_tracks"})
+        try:
+            return [
+                TrackInfo(
+                    idx=int(t["idx"]),
+                    name=str(t["name"]),
+                    volume=float(t["volume"]),
+                    pan=float(t["pan"]),
+                    muted=bool(t["muted"]),
+                    soloed=bool(t["soloed"]),
+                )
+                for t in resp.get("tracks", [])
+            ]
+        except (TypeError, KeyError, ValueError) as exc:
+            raise FLClientError(f"FL returned unexpected get_all_tracks shape: {exc}") from exc
+
     def _request(self, payload: dict) -> dict:
         if not self._bridge_dir.exists():
             raise FLClientError(
