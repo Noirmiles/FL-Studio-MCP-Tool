@@ -231,11 +231,7 @@ def _set_param(req):
     if not (0.0 <= value <= 1.0):
         return {"status": "error", "message": "value must be 0.0..1.0"}
 
-    # DIAGNOSTIC — confirm what's actually at the target track/slot before
-    # the write.  If FL reports an empty plugin name here, the app's picker
-    # is aimed at the wrong place and we know to chase that.  If it reports
-    # the expected plugin name but setParamValue still throws, the issue is
-    # plugin-specific (some plugins don't honor setParamValue cleanly).
+    # DIAGNOSTIC — confirm what's actually at the target track/slot.
     try:
         actual = plugins.getPluginName(track, slot, 0)
     except Exception:  # noqa: BLE001
@@ -244,12 +240,39 @@ def _set_param(req):
         track, slot, param_index, value, actual,
     ))
 
-    try:
-        plugins.setParamValue(value, param_index, slot, track)
-    except Exception as exc:
-        return {"status": "error", "message": "setParamValue failed: %s" % exc}
+    # FL Studio's plugins.setParamValue signature has shifted between FL
+    # versions and the read/write arg orders differ across the docs.  Try
+    # the known forms in priority order; the first that doesn't throw and
+    # actually moves the param value is the right one for this FL build.
+    # We confirm success by reading the param value back after the write.
+    candidates = [
+        ("slot_then_track", (value, param_index, slot, track)),
+        ("track_then_slot", (value, param_index, track, slot)),
+        # 1-indexed slot (some FL builds appear to use visual slot numbering
+        # for writes even when reads are 0-indexed).
+        ("1idx_slot_then_track", (value, param_index, slot + 1, track)),
+    ]
 
-    return {"status": "ok"}
+    last_exc = None
+    for label, args in candidates:
+        try:
+            plugins.setParamValue(*args)
+        except Exception as exc:  # noqa: BLE001
+            last_exc = exc
+            print("[FLTune] setParamValue %s threw: %s" % (label, exc))
+            continue
+        # Read back to confirm the write actually landed.
+        try:
+            new_value = plugins.getParamValue(param_index, track, slot)
+        except Exception:  # noqa: BLE001
+            new_value = None
+        if new_value is not None and abs(float(new_value) - value) < 0.01:
+            print("[FLTune] setParamValue OK via %s (readback=%.3f)" % (label, new_value))
+            return {"status": "ok"}
+        else:
+            print("[FLTune] setParamValue %s did not move value (readback=%r)" % (label, new_value))
+
+    return {"status": "error", "message": "setParamValue failed: %s" % (last_exc or "no candidate moved the value")}
 
 
 def _get_all_tracks(req):
