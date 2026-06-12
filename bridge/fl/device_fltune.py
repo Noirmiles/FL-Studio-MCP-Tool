@@ -12,7 +12,7 @@ Protocol:
   - App writes request.<uuid>.json   (atomic via os.replace)
   - We see it in our OnIdle callback, process it, write
     response.<uuid>.json (also atomic), then delete the request
-  - Stale files older than 5 minutes are swept on each tick
+  - Stale files older than 5 minutes are swept periodically (every ~10 seconds)
 
 See docs/superpowers/specs/2026-06-12-bridge-v0-file-ipc-pivot.md.
 """
@@ -23,6 +23,7 @@ import ui          # type: ignore
 
 import json
 import os
+import re
 import time
 
 # This script's folder doubles as the bridge directory: app and FL both
@@ -30,8 +31,14 @@ import time
 # the FL script uses __file__).
 BRIDGE_DIR = os.path.dirname(os.path.abspath(__file__))
 
-# Files older than this in BRIDGE_DIR are swept on each OnIdle tick.
+# Files older than this in BRIDGE_DIR are swept periodically.
 STALE_AGE_SECONDS = 300
+
+_VALID_ID = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
+
+# Tick counter for periodic stale-file sweep (~10 seconds at 60Hz)
+_tick_count = 0
+_SWEEP_EVERY_N_TICKS = 600
 
 # Set by OnInit; cleared by OnDeInit. Used to short-circuit OnIdle work
 # if the user disables the controller without restarting FL.
@@ -70,6 +77,12 @@ def OnIdle():
 
 def _poll_once():
     """Find one pending request and respond to it. Returns silently if none."""
+    global _tick_count
+    _tick_count += 1
+    if _tick_count >= _SWEEP_EVERY_N_TICKS:
+        _tick_count = 0
+        _sweep_stale_files()
+
     try:
         entries = os.listdir(BRIDGE_DIR)
     except OSError as exc:
@@ -80,34 +93,61 @@ def _poll_once():
         if not name.startswith("request.") or not name.endswith(".json"):
             continue
         req_path = os.path.join(BRIDGE_DIR, name)
+        _process_one_request(req_path, name)
+        return  # one per tick
+
+
+def _process_one_request(req_path, name):
+    """Handle a single request file. Always unlinks the request when done,
+    even on errors, to prevent infinite retry loops."""
+    try:
+        # Read + parse
         try:
             with open(req_path, "r") as f:
                 payload = f.read()
             req = json.loads(payload)
         except (OSError, ValueError) as exc:
             print("[FLTune] could not read %s: %s" % (name, exc))
-            _safe_unlink(req_path)
-            continue
+            return  # unlink in finally
 
         req_id = req.get("id")
-        resp = _dispatch(req)
-        resp["id"] = req_id  # round-trip the id so the app can match
+        # Validate the id
+        if not isinstance(req_id, str) or not _VALID_ID.match(req_id):
+            print("[FLTune] rejected request with invalid id: %r" % req_id)
+            return  # unlink in finally — no response, app will time out
 
+        # Dispatch + build response
+        try:
+            resp = _dispatch(req)
+        except Exception as exc:  # noqa: BLE001
+            print("[FLTune] dispatch failed: %s" % exc)
+            resp = {"status": "error", "message": "internal error: %s" % exc}
+        resp["id"] = req_id
+
+        # Serialize + write atomically
         resp_name = "response.%s.json" % req_id
         tmp_path = os.path.join(BRIDGE_DIR, resp_name + ".tmp")
         final_path = os.path.join(BRIDGE_DIR, resp_name)
         try:
-            with open(tmp_path, "w") as f:
-                f.write(json.dumps(resp))
-            os.replace(tmp_path, final_path)  # atomic publication
-        except OSError as exc:
-            print("[FLTune] could not write response for %s: %s" % (req_id, exc))
-            _safe_unlink(tmp_path)
-            _safe_unlink(req_path)
-            return
+            data = json.dumps(resp)
+        except (TypeError, ValueError) as exc:
+            # Response not serializable — write a safe error response instead
+            data = json.dumps({"id": req_id, "status": "error",
+                               "message": "response not serializable: %s" % exc})
 
+        try:
+            with open(tmp_path, "w") as f:
+                f.write(data)
+            os.replace(tmp_path, final_path)
+        except OSError as exc:
+            print("[FLTune] response write failed for %s: %s" % (req_id, exc))
+            _safe_unlink(tmp_path)
+            # We still unlink the request in finally — leaving it would cause
+            # the same write failure to repeat at 60Hz. The app will time out
+            # and surface a clear error; it can retry with a new request id.
+
+    finally:
         _safe_unlink(req_path)
-        return  # one per tick
 
 
 def _dispatch(req):
