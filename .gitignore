@@ -21,3 +21,6 @@ desktop.ini
 *.flp
 *.flp.bak
 local_*
+
+# Superpowers brainstorm sessions
+.superpowers/
