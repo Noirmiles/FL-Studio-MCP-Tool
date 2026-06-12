@@ -217,3 +217,26 @@ def test_get_all_tracks(tmp_path):
     assert tracks[0].name == "Master"
     assert tracks[1].name == "Kick"
     assert tracks[2].volume == 0.70
+
+
+def test_get_track_chain(tmp_path):
+    def handler(req):
+        assert req["op"] == "get_track_chain"
+        assert req["track"] == 3
+        return {
+            "status": "ok",
+            "track": 3,
+            "slots": [
+                {"slot": 0, "plugin_name": "Pro-Q 3",  "param_count": 24},
+                {"slot": 2, "plugin_name": "bx_glue",  "param_count": 12},
+            ],
+        }
+
+    with FakeFLFilesystem(tmp_path, handler):
+        chain = _client(tmp_path).get_track_chain(3)
+
+    assert len(chain) == 2
+    assert chain[0].slot == 0
+    assert chain[0].plugin_name == "Pro-Q 3"
+    assert chain[1].slot == 2
+    assert chain[1].param_count == 12

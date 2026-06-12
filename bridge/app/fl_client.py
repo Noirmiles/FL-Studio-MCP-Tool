@@ -202,6 +202,20 @@ class FLClient:
         except (TypeError, KeyError, ValueError) as exc:
             raise FLClientError(f"FL returned unexpected get_all_tracks shape: {exc}") from exc
 
+    def get_track_chain(self, track: int) -> list[SlotInfo]:
+        resp = self._request({"op": "get_track_chain", "track": int(track)})
+        try:
+            return [
+                SlotInfo(
+                    slot=int(s["slot"]),
+                    plugin_name=str(s["plugin_name"]),
+                    param_count=int(s["param_count"]),
+                )
+                for s in resp.get("slots", [])
+            ]
+        except (TypeError, KeyError, ValueError) as exc:
+            raise FLClientError(f"FL returned unexpected get_track_chain shape: {exc}") from exc
+
     def _request(self, payload: dict) -> dict:
         if not self._bridge_dir.exists():
             raise FLClientError(
