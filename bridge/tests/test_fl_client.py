@@ -261,3 +261,45 @@ def test_get_routing(tmp_path):
     assert len(sends) == 2
     assert sends[0].dst == 125
     assert sends[1].level == 0.5
+
+
+def test_get_tempo(tmp_path):
+    def handler(req):
+        assert req["op"] == "get_tempo"
+        return {"status": "ok", "tempo": 140.0}
+
+    with FakeFLFilesystem(tmp_path, handler):
+        bpm = _client(tmp_path).get_tempo()
+
+    assert bpm == 140.0
+
+
+def test_get_mixer_state(tmp_path):
+    def handler(req):
+        assert req["op"] == "get_mixer_state"
+        return {
+            "status": "ok",
+            "focused_track": 3,
+            "is_playing": True,
+            "tempo": 140.0,
+            "tracks": [
+                {"idx": 0, "name": "Master", "volume": 0.78, "pan": 0.5, "muted": False, "soloed": False},
+                {"idx": 3, "name": "Vocals", "volume": 0.70, "pan": 0.5, "muted": False, "soloed": False},
+            ],
+            "master_chain": [
+                {"slot": 0, "plugin_name": "Pro-L 2", "param_count": 18},
+            ],
+            "routing": [
+                {"src": 3, "dst": 0, "level": 1.0},
+            ],
+        }
+
+    with FakeFLFilesystem(tmp_path, handler):
+        state = _client(tmp_path).get_mixer_state()
+
+    assert state.focused_track == 3
+    assert state.is_playing is True
+    assert state.tempo == 140.0
+    assert len(state.tracks) == 2
+    assert state.master_chain[0].plugin_name == "Pro-L 2"
+    assert state.routing[0].src == 3

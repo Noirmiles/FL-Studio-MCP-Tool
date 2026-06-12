@@ -230,6 +230,51 @@ class FLClient:
         except (TypeError, KeyError, ValueError) as exc:
             raise FLClientError(f"FL returned unexpected get_routing shape: {exc}") from exc
 
+    def get_tempo(self) -> float:
+        resp = self._request({"op": "get_tempo"})
+        try:
+            return float(resp["tempo"])
+        except (TypeError, KeyError, ValueError) as exc:
+            raise FLClientError(f"FL returned unexpected get_tempo shape: {exc}") from exc
+
+    def get_mixer_state(self) -> MixerState:
+        resp = self._request({"op": "get_mixer_state"})
+        try:
+            return MixerState(
+                focused_track=int(resp["focused_track"]),
+                is_playing=bool(resp["is_playing"]),
+                tempo=float(resp["tempo"]),
+                tracks=[
+                    TrackInfo(
+                        idx=int(t["idx"]),
+                        name=str(t["name"]),
+                        volume=float(t["volume"]),
+                        pan=float(t["pan"]),
+                        muted=bool(t["muted"]),
+                        soloed=bool(t["soloed"]),
+                    )
+                    for t in resp.get("tracks", [])
+                ],
+                master_chain=[
+                    SlotInfo(
+                        slot=int(s["slot"]),
+                        plugin_name=str(s["plugin_name"]),
+                        param_count=int(s["param_count"]),
+                    )
+                    for s in resp.get("master_chain", [])
+                ],
+                routing=[
+                    RoutingInfo(
+                        src=int(r["src"]),
+                        dst=int(r["dst"]),
+                        level=float(r["level"]),
+                    )
+                    for r in resp.get("routing", [])
+                ],
+            )
+        except (TypeError, KeyError, ValueError) as exc:
+            raise FLClientError(f"FL returned unexpected get_mixer_state shape: {exc}") from exc
+
     def _request(self, payload: dict) -> dict:
         if not self._bridge_dir.exists():
             raise FLClientError(
