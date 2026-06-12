@@ -29,6 +29,8 @@ Protocol:
 import mixer       # type: ignore
 import plugins     # type: ignore
 import ui          # type: ignore
+import general     # type: ignore
+import transport   # type: ignore
 
 import json
 import os
@@ -209,6 +211,12 @@ def _dispatch(req):
         return _get_all_tracks(req)
     if op == "get_track_chain":
         return _get_track_chain(req)
+    if op == "get_routing":
+        return _get_routing(req)
+    if op == "get_tempo":
+        return _get_tempo(req)
+    if op == "get_mixer_state":
+        return _get_mixer_state(req)
     return {"status": "error", "message": "unknown op: %r" % op}
 
 
@@ -277,6 +285,87 @@ def _get_track_chain(req):
             "param_count": int(count),
         })
     return {"status": "ok", "track": track, "slots": slots}
+
+
+def _get_routing(req):
+    track = req.get("track")
+    if not isinstance(track, int) or track < 0:
+        return {"status": "error", "message": "track index required and must be >= 0"}
+
+    try:
+        count = mixer.trackCount()
+    except Exception as exc:  # noqa: BLE001
+        return {"status": "error", "message": "trackCount failed: %s" % exc}
+
+    sends = []
+    for dst in range(count):
+        if dst == track:
+            continue
+        try:
+            active = mixer.getRouteSendActive(track, dst)
+        except Exception:  # noqa: BLE001
+            active = 0
+        if active:
+            sends.append({"src": track, "dst": dst, "level": 1.0})
+    return {"status": "ok", "track": track, "sends": sends}
+
+
+def _get_tempo(req):
+    try:
+        return {"status": "ok", "tempo": float(general.getTempo())}
+    except Exception as exc:  # noqa: BLE001
+        # Fallback: some FL builds expose tempo via mixer.
+        try:
+            return {"status": "ok", "tempo": float(mixer.getCurrentTempo())}
+        except Exception:  # noqa: BLE001
+            return {"status": "error", "message": "tempo unavailable: %s" % exc}
+
+
+def _get_mixer_state(req):
+    tracks_resp = _get_all_tracks(req)
+    if tracks_resp["status"] != "ok":
+        return tracks_resp
+
+    master_chain = _get_track_chain({"track": 0}).get("slots", [])
+
+    try:
+        count = mixer.trackCount()
+    except Exception as exc:  # noqa: BLE001
+        return {"status": "error", "message": "trackCount failed: %s" % exc}
+
+    routing = []
+    for src in range(count):
+        for dst in range(count):
+            if src == dst:
+                continue
+            try:
+                if mixer.getRouteSendActive(src, dst):
+                    routing.append({"src": src, "dst": dst, "level": 1.0})
+            except Exception:  # noqa: BLE001
+                continue
+
+    try:
+        focused = mixer.trackNumber()
+    except Exception:  # noqa: BLE001
+        focused = 0
+
+    try:
+        is_playing = bool(transport.isPlaying())
+    except Exception:  # noqa: BLE001
+        is_playing = False
+
+    tempo_resp = _get_tempo({})
+    tempo = tempo_resp.get("tempo", 0.0) if tempo_resp["status"] == "ok" else 0.0
+
+    return {
+        "status": "ok",
+        "focused_track": focused,
+        "is_playing": is_playing,
+        "tempo": float(tempo),
+        "tracks": tracks_resp["tracks"],
+        "master_chain": master_chain,
+        "routing": routing,
+    }
 
 
 def _get_selected_plugin(req):

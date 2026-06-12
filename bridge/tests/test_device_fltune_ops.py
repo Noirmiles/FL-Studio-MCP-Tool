@@ -43,3 +43,28 @@ def test_dispatch_get_track_chain(fl):
     assert len(resp["slots"]) == 2
     assert resp["slots"][0] == {"slot": 0, "plugin_name": "Pro-Q 3", "param_count": 24}
     assert resp["slots"][1] == {"slot": 2, "plugin_name": "bx_glue", "param_count": 12}
+
+
+def test_dispatch_get_routing(fl):
+    resp = fl._dispatch({"op": "get_routing", "track": 3})
+    assert resp["status"] == "ok"
+    assert resp["track"] == 3
+    assert {"src": 3, "dst": 0, "level": 1.0} in resp["sends"]
+
+
+def test_dispatch_get_tempo(fl):
+    resp = fl._dispatch({"op": "get_tempo"})
+    assert resp["status"] == "ok"
+    assert resp["tempo"] == 140.0
+
+
+def test_dispatch_get_mixer_state(fl):
+    resp = fl._dispatch({"op": "get_mixer_state"})
+    assert resp["status"] == "ok"
+    assert resp["focused_track"] == 3
+    assert resp["is_playing"] is False
+    assert resp["tempo"] == 140.0
+    assert len(resp["tracks"]) == 126
+    assert len(resp["master_chain"]) == 1
+    assert resp["master_chain"][0]["plugin_name"] == "Pro-L 2"
+    assert {"src": 3, "dst": 0, "level": 1.0} in resp["routing"]
