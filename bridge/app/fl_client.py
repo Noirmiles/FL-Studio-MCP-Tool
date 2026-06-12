@@ -98,8 +98,15 @@ class FLClient:
     def bridge_dir(self) -> Path:
         return self._bridge_dir
 
-    def get_selected_plugin(self) -> PluginInfo:
-        resp = self._request({"op": "get_selected_plugin"})
+    def get_selected_plugin(
+        self, track: Optional[int] = None, slot: Optional[int] = None
+    ) -> PluginInfo:
+        payload: dict = {"op": "get_selected_plugin"}
+        if track is not None:
+            payload["track"] = track
+        if slot is not None:
+            payload["slot"] = slot
+        resp = self._request(payload)
         try:
             return PluginInfo(
                 track=resp.get("track"),
@@ -110,14 +117,25 @@ class FLClient:
         except (TypeError, KeyError, ValueError) as exc:
             raise FLClientError(f"FL returned unexpected response shape: {exc}") from exc
 
-    def set_param(self, param_index: int, value: float) -> None:
+    def set_param(
+        self,
+        param_index: int,
+        value: float,
+        track: Optional[int] = None,
+        slot: Optional[int] = None,
+    ) -> None:
         if not (0.0 <= value <= 1.0):
             raise ValueError(f"value must be in [0.0, 1.0], got {value}")
-        self._request({
+        payload: dict = {
             "op": "set_param",
             "param_index": int(param_index),
             "value": float(value),
-        })
+        }
+        if track is not None:
+            payload["track"] = track
+        if slot is not None:
+            payload["slot"] = slot
+        self._request(payload)
 
     def _request(self, payload: dict) -> dict:
         if not self._bridge_dir.exists():

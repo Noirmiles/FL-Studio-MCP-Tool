@@ -168,21 +168,32 @@ def _process_one_request(req_path, name, req_id_candidate):
         print("[FLTune] response write failed for %s: %s" % (req_id, exc))
 
 
+def _resolve_track_slot(req):
+    """Return (track, slot) — prefers explicit request args, falls back
+    to mixer.trackNumber() and slot 0."""
+    track = req.get("track")
+    if not isinstance(track, int) or track < 0:
+        try:
+            track = mixer.trackNumber()
+        except Exception:
+            track = 0
+    slot = req.get("slot")
+    if not isinstance(slot, int) or slot < 0:
+        slot = 0
+    return track, slot
+
+
 def _dispatch(req):
     op = req.get("op")
     if op == "get_selected_plugin":
-        return _get_selected_plugin()
+        return _get_selected_plugin(req)
     if op == "set_param":
         return _set_param(req)
     return {"status": "error", "message": "unknown op: %r" % op}
 
 
 def _set_param(req):
-    try:
-        track = mixer.trackNumber()
-    except Exception as exc:
-        return {"status": "error", "message": "mixer.trackNumber failed: %s" % exc}
-    slot = 0  # focus model, same as get_selected_plugin
+    track, slot = _resolve_track_slot(req)
 
     try:
         param_index = int(req.get("param_index"))
@@ -200,13 +211,8 @@ def _set_param(req):
     return {"status": "ok"}
 
 
-def _get_selected_plugin():
-    try:
-        track = mixer.trackNumber()
-    except Exception as exc:  # noqa: BLE001
-        return {"status": "error", "message": "mixer.trackNumber failed: %s" % exc}
-
-    slot = 0
+def _get_selected_plugin(req):
+    track, slot = _resolve_track_slot(req)
     try:
         name = plugins.getPluginName(track, slot, 0)  # third arg: useFL
     except Exception as exc:  # noqa: BLE001

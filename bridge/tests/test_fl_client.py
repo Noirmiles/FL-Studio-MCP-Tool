@@ -119,3 +119,46 @@ def test_set_param_error_response_raises_client_error(tmp_path):
         with pytest.raises(FLClientError) as exc:
             _client(tmp_path).set_param(5, 0.5)
     assert "param 5 not found" in str(exc.value)
+
+
+def test_get_selected_plugin_with_explicit_track_slot(tmp_path):
+    received = []
+    def handler(req):
+        received.append(req)
+        return {"status": "ok", "track": 5, "slot": 2,
+                "plugin_name": "Test", "params": []}
+
+    with FakeFLFilesystem(tmp_path, handler):
+        _client(tmp_path).get_selected_plugin(track=5, slot=2)
+
+    assert received[0]["track"] == 5
+    assert received[0]["slot"] == 2
+
+
+def test_get_selected_plugin_without_args_omits_them(tmp_path):
+    received = []
+    def handler(req):
+        received.append(req)
+        return {"status": "ok", "track": 0, "slot": 0,
+                "plugin_name": None, "params": []}
+
+    with FakeFLFilesystem(tmp_path, handler):
+        _client(tmp_path).get_selected_plugin()
+
+    assert "track" not in received[0]
+    assert "slot" not in received[0]
+
+
+def test_set_param_with_explicit_track_slot(tmp_path):
+    received = []
+    def handler(req):
+        received.append(req)
+        return {"status": "ok"}
+
+    with FakeFLFilesystem(tmp_path, handler):
+        _client(tmp_path).set_param(3, 0.5, track=7, slot=2)
+
+    assert received[0]["track"] == 7
+    assert received[0]["slot"] == 2
+    assert received[0]["param_index"] == 3
+    assert received[0]["value"] == 0.5
