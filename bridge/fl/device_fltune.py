@@ -169,18 +169,34 @@ def _process_one_request(req_path, name, req_id_candidate):
 
 
 def _resolve_track_slot(req):
-    """Return (track, slot) — prefers explicit request args, falls back
-    to mixer.trackNumber() and slot 0."""
+    """Return (track, slot).
+    - track: explicit if given, else current focused mixer track
+    - slot: explicit if given, else SCAN slots 0..9 on track and use the
+            first non-empty one (so a user with bx_glue only in Slot 2
+            still sees it).
+    """
     track = req.get("track")
     if not isinstance(track, int) or track < 0:
         try:
             track = mixer.trackNumber()
         except Exception:
             track = 0
+
     slot = req.get("slot")
-    if not isinstance(slot, int) or slot < 0:
-        slot = 0
-    return track, slot
+    if isinstance(slot, int) and slot >= 0:
+        return track, slot
+
+    # No explicit slot — scan for first non-empty slot on this track.
+    for candidate in range(10):
+        try:
+            name = plugins.getPluginName(track, candidate, 0)
+        except Exception:
+            name = ""
+        if name:
+            return track, candidate
+    # Track is empty across slots 0..9; fall back to 0 so the standard
+    # "no plugin" response path runs.
+    return track, 0
 
 
 def _dispatch(req):
