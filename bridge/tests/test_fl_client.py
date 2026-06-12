@@ -1,6 +1,7 @@
 import pytest
 
 from app.fl_client import FLClient, FLClientError, ParamInfo, PluginInfo
+from app.fl_client import TrackInfo, SlotInfo, RoutingInfo, MixerState
 from tests.fake_fl_filesystem import FakeFLFilesystem
 
 
@@ -177,3 +178,20 @@ def test_set_param_with_explicit_track_slot(tmp_path):
     assert received[0]["slot"] == 2
     assert received[0]["param_index"] == 3
     assert received[0]["value"] == 0.5
+
+
+def test_dataclass_shapes_exist():
+    t = TrackInfo(idx=3, name="Vocals", volume=0.8, pan=0.5, muted=False, soloed=False)
+    s = SlotInfo(slot=1, plugin_name="Pro-Q 3", param_count=24)
+    r = RoutingInfo(src=3, dst=125, level=1.0)
+    m = MixerState(
+        focused_track=3,
+        is_playing=False,
+        tempo=140.0,
+        tracks=[t],
+        master_chain=[s],
+        routing=[r],
+    )
+    assert m.tracks[0].name == "Vocals"
+    assert m.master_chain[0].plugin_name == "Pro-Q 3"
+    assert m.routing[0].dst == 125

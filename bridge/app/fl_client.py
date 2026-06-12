@@ -58,6 +58,40 @@ class PluginInfo:
     params: list[ParamInfo]
 
 
+@dataclass(frozen=True)
+class TrackInfo:
+    idx: int
+    name: str
+    volume: float       # 0.0 .. 1.0
+    pan: float          # 0.0 .. 1.0 (0.5 = centered)
+    muted: bool
+    soloed: bool
+
+
+@dataclass(frozen=True)
+class SlotInfo:
+    slot: int
+    plugin_name: str
+    param_count: int
+
+
+@dataclass(frozen=True)
+class RoutingInfo:
+    src: int
+    dst: int
+    level: float        # 0.0 .. 1.0
+
+
+@dataclass(frozen=True)
+class MixerState:
+    focused_track: int
+    is_playing: bool
+    tempo: float
+    tracks: list[TrackInfo]
+    master_chain: list[SlotInfo]
+    routing: list[RoutingInfo]
+
+
 DEFAULT_BRIDGE_SUBPATH = Path("Documents") / "Image-Line" / "FL Studio" / "Settings" / "Hardware" / "FLTune Support"
 
 # Default port name for the wake MIDI port. Windows MIDI typically
