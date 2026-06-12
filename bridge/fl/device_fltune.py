@@ -189,7 +189,7 @@ def _resolve_track_slot(req):
         return track, slot
 
     # No explicit slot — scan for first non-empty slot on this track.
-    for candidate in range(10):
+    for candidate in range(20):
         try:
             name = plugins.getPluginName(track, candidate, 0)
         except Exception:
@@ -231,6 +231,19 @@ def _set_param(req):
     if not (0.0 <= value <= 1.0):
         return {"status": "error", "message": "value must be 0.0..1.0"}
 
+    # DIAGNOSTIC — confirm what's actually at the target track/slot before
+    # the write.  If FL reports an empty plugin name here, the app's picker
+    # is aimed at the wrong place and we know to chase that.  If it reports
+    # the expected plugin name but setParamValue still throws, the issue is
+    # plugin-specific (some plugins don't honor setParamValue cleanly).
+    try:
+        actual = plugins.getPluginName(track, slot, 0)
+    except Exception:  # noqa: BLE001
+        actual = "<getPluginName threw>"
+    print("[FLTune] set_param: track=%d slot=%d param=%d value=%.3f plugin_at_target=%r" % (
+        track, slot, param_index, value, actual,
+    ))
+
     try:
         plugins.setParamValue(value, param_index, slot, track)
     except Exception as exc:
@@ -268,7 +281,9 @@ def _get_track_chain(req):
         return {"status": "error", "message": "track index required and must be >= 0"}
 
     slots = []
-    for slot in range(10):
+    # FL Studio 2024+ has 10 mixer effect slots (visible Slot 1..10, internal
+    # 0..9).  We scan 20 to be safe in case any FL build expanded this.
+    for slot in range(20):
         try:
             name = plugins.getPluginName(track, slot, 0)
         except Exception:  # noqa: BLE001
