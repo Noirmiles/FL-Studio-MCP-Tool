@@ -27,6 +27,11 @@ if (-not (Test-Path -LiteralPath $dstDir)) {
 Copy-Item -LiteralPath $src -Destination $dst -Force
 Write-Host ""
 Write-Host "Installed: $dst" -ForegroundColor Green
+
+Write-Host ""
+Write-Host "Installing Python dependencies for the bridge app..." -ForegroundColor Cyan
+pip install pyaudiowpatch librosa pyloudnorm soundfile numpy scipy
+Write-Host "Python dependencies installed." -ForegroundColor Green
 Write-Host ""
 Write-Host "Next steps:" -ForegroundColor Cyan
 Write-Host "  1. Restart FL Studio (a fresh launch is required - reopening MIDI settings is not enough)."

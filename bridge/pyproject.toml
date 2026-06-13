@@ -4,6 +4,12 @@ version = "0.0.1"
 requires-python = ">=3.11"
 dependencies = [
     "openai>=1.40.0",
+    "PyAudioWPatch>=0.2.12.7",
+    "librosa>=0.10.2",
+    "pyloudnorm>=0.1.1",
+    "soundfile>=0.12.1",
+    "numpy>=1.26.0",
+    "scipy>=1.13.0",
 ]
 
 [tool.pytest.ini_options]
