@@ -219,6 +219,24 @@ def _dispatch(req):
         return _get_tempo(req)
     if op == "get_mixer_state":
         return _get_mixer_state(req)
+    if op == "set_track_volume":
+        return _set_track_volume(req)
+    if op == "set_track_pan":
+        return _set_track_pan(req)
+    if op == "mute_track":
+        return _mute_track(req)
+    if op == "solo_track":
+        return _solo_track(req)
+    if op == "route_track":
+        return _route_track(req)
+    if op == "set_route_send_level":
+        return _set_route_send_level(req)
+    if op == "transport_play":
+        return _transport_play(req)
+    if op == "transport_stop":
+        return _transport_stop(req)
+    if op == "transport_record":
+        return _transport_record(req)
     return {"status": "error", "message": "unknown op: %r" % op}
 
 
@@ -515,3 +533,158 @@ def _get_selected_plugin(req):
         "plugin_name": name,
         "params": params,
     }
+
+
+# --- Mixer + transport write ops (Phase 3, Task 5) ----------------------
+#
+# FL's mute/solo/record APIs are TOGGLES — they have no "set state" form.
+# So the on/off ops below read the current state and only invoke the
+# toggling API when the system would otherwise be in the wrong state.
+
+def _set_track_volume(req):
+    try:
+        track = int(req.get("track"))
+        value = float(req.get("value"))
+    except (TypeError, ValueError) as exc:
+        return {"status": "error", "message": "bad track or value: %s" % exc}
+    if track < 0:
+        return {"status": "error", "message": "track must be >= 0"}
+    if not (0.0 <= value <= 1.0):
+        return {"status": "error", "message": "value must be 0.0..1.0"}
+    try:
+        mixer.setTrackVolume(track, value)
+    except Exception as exc:  # noqa: BLE001
+        return {"status": "error", "message": "setTrackVolume failed: %s" % exc}
+    return {"status": "ok"}
+
+
+def _set_track_pan(req):
+    try:
+        track = int(req.get("track"))
+        value = float(req.get("value"))
+    except (TypeError, ValueError) as exc:
+        return {"status": "error", "message": "bad track or value: %s" % exc}
+    if track < 0:
+        return {"status": "error", "message": "track must be >= 0"}
+    if not (0.0 <= value <= 1.0):
+        return {"status": "error", "message": "value must be 0.0..1.0"}
+    try:
+        mixer.setTrackPan(track, value)
+    except Exception as exc:  # noqa: BLE001
+        return {"status": "error", "message": "setTrackPan failed: %s" % exc}
+    return {"status": "ok"}
+
+
+def _mute_track(req):
+    try:
+        track = int(req.get("track"))
+        on = int(req.get("on"))
+    except (TypeError, ValueError) as exc:
+        return {"status": "error", "message": "bad track or on: %s" % exc}
+    if track < 0:
+        return {"status": "error", "message": "track must be >= 0"}
+    if on not in (0, 1):
+        return {"status": "error", "message": "on must be 0 or 1"}
+    try:
+        current = mixer.isTrackMuted(track)
+    except Exception as exc:  # noqa: BLE001
+        return {"status": "error", "message": "isTrackMuted failed: %s" % exc}
+    if bool(current) != bool(on):
+        try:
+            mixer.muteTrack(track)  # toggles
+        except Exception as exc:  # noqa: BLE001
+            return {"status": "error", "message": "muteTrack failed: %s" % exc}
+    return {"status": "ok"}
+
+
+def _solo_track(req):
+    try:
+        track = int(req.get("track"))
+        on = int(req.get("on"))
+    except (TypeError, ValueError) as exc:
+        return {"status": "error", "message": "bad track or on: %s" % exc}
+    if track < 0:
+        return {"status": "error", "message": "track must be >= 0"}
+    if on not in (0, 1):
+        return {"status": "error", "message": "on must be 0 or 1"}
+    try:
+        current = mixer.isTrackSolo(track)
+    except Exception as exc:  # noqa: BLE001
+        return {"status": "error", "message": "isTrackSolo failed: %s" % exc}
+    if bool(current) != bool(on):
+        try:
+            mixer.soloTrack(track)  # toggles
+        except Exception as exc:  # noqa: BLE001
+            return {"status": "error", "message": "soloTrack failed: %s" % exc}
+    return {"status": "ok"}
+
+
+def _route_track(req):
+    try:
+        src = int(req.get("src"))
+        dst = int(req.get("dst"))
+        on = int(req.get("on"))
+    except (TypeError, ValueError) as exc:
+        return {"status": "error", "message": "bad src, dst, or on: %s" % exc}
+    if src < 0 or dst < 0:
+        return {"status": "error", "message": "src and dst must be >= 0"}
+    if on not in (0, 1):
+        return {"status": "error", "message": "on must be 0 or 1"}
+    try:
+        mixer.setRouteToTrack(src, dst, on)
+    except Exception as exc:  # noqa: BLE001
+        return {"status": "error", "message": "setRouteToTrack failed: %s" % exc}
+    return {"status": "ok"}
+
+
+def _set_route_send_level(req):
+    try:
+        src = int(req.get("src"))
+        dst = int(req.get("dst"))
+        value = float(req.get("value"))
+    except (TypeError, ValueError) as exc:
+        return {"status": "error", "message": "bad src, dst, or value: %s" % exc}
+    if src < 0 or dst < 0:
+        return {"status": "error", "message": "src and dst must be >= 0"}
+    if not (0.0 <= value <= 1.0):
+        return {"status": "error", "message": "value must be 0.0..1.0"}
+    try:
+        mixer.setRouteSendLevel(src, dst, value)
+    except Exception as exc:  # noqa: BLE001
+        return {"status": "error", "message": "setRouteSendLevel failed: %s" % exc}
+    return {"status": "ok"}
+
+
+def _transport_play(req):
+    try:
+        transport.start()
+    except Exception as exc:  # noqa: BLE001
+        return {"status": "error", "message": "transport.start failed: %s" % exc}
+    return {"status": "ok"}
+
+
+def _transport_stop(req):
+    try:
+        transport.stop()
+    except Exception as exc:  # noqa: BLE001
+        return {"status": "error", "message": "transport.stop failed: %s" % exc}
+    return {"status": "ok"}
+
+
+def _transport_record(req):
+    on = req.get("on")
+    if on not in (0, 1):
+        return {"status": "error", "message": "on must be 0 or 1"}
+    # FL's transport.record() TOGGLES record arm. Some FL builds expose
+    # transport.isRecording() to read current state; on builds where it's
+    # missing we default to 0 and call record() unconditionally when on=1.
+    try:
+        is_rec = getattr(transport, "isRecording", lambda: 0)()
+    except Exception:  # noqa: BLE001
+        is_rec = 0
+    if bool(is_rec) != bool(on):
+        try:
+            transport.record()
+        except Exception as exc:  # noqa: BLE001
+            return {"status": "error", "message": "transport.record failed: %s" % exc}
+    return {"status": "ok"}

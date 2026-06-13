@@ -307,6 +307,69 @@ class FLClient:
         except (TypeError, KeyError, ValueError) as exc:
             raise FLClientError(f"FL returned unexpected get_mixer_state shape: {exc}") from exc
 
+    # --- Mixer + transport write ops (Phase 3, Task 5) -----------------
+    # All return None on success and raise FLClientError (or ValueError
+    # for local validation) on failure.
+
+    def set_track_volume(self, track: int, value: float) -> None:
+        if not (0.0 <= value <= 1.0):
+            raise ValueError(f"value must be in [0.0, 1.0], got {value}")
+        self._request({
+            "op": "set_track_volume",
+            "track": int(track),
+            "value": float(value),
+        })
+
+    def set_track_pan(self, track: int, value: float) -> None:
+        if not (0.0 <= value <= 1.0):
+            raise ValueError(f"value must be in [0.0, 1.0], got {value}")
+        self._request({
+            "op": "set_track_pan",
+            "track": int(track),
+            "value": float(value),
+        })
+
+    def mute_track(self, track: int, on: bool) -> None:
+        self._request({
+            "op": "mute_track",
+            "track": int(track),
+            "on": 1 if on else 0,
+        })
+
+    def solo_track(self, track: int, on: bool) -> None:
+        self._request({
+            "op": "solo_track",
+            "track": int(track),
+            "on": 1 if on else 0,
+        })
+
+    def route_track(self, src: int, dst: int, on: bool) -> None:
+        self._request({
+            "op": "route_track",
+            "src": int(src),
+            "dst": int(dst),
+            "on": 1 if on else 0,
+        })
+
+    def set_route_send_level(self, src: int, dst: int, value: float) -> None:
+        if not (0.0 <= value <= 1.0):
+            raise ValueError(f"value must be in [0.0, 1.0], got {value}")
+        self._request({
+            "op": "set_route_send_level",
+            "src": int(src),
+            "dst": int(dst),
+            "value": float(value),
+        })
+
+    def transport_play(self) -> None:
+        self._request({"op": "transport_play"})
+
+    def transport_stop(self) -> None:
+        self._request({"op": "transport_stop"})
+
+    def transport_record(self, on: bool) -> None:
+        self._request({"op": "transport_record", "on": 1 if on else 0})
+
     def _request(self, payload: dict) -> dict:
         if not self._bridge_dir.exists():
             raise FLClientError(

@@ -135,3 +135,111 @@ def test_dispatch_step_param_uses_locked_setparamvalue_signature(fl):
     # cell our seed used. Wrong arg order would land at (9, 0, 0) instead.
     assert (0, 9, 0) in plugins._param_state
     assert plugins._param_state[(0, 9, 0)] >= 0.5  # walked past the SOFT boundary
+
+
+# ---- Mixer + transport write ops (Phase 3, Task 5) ---------------------
+
+def test_dispatch_set_track_volume(fl):
+    resp = fl._dispatch({"op": "set_track_volume", "track": 3, "value": 0.75})
+    assert resp["status"] == "ok"
+    import sys
+    mixer = sys.modules["mixer"]
+    assert mixer._track_volume[3] == 0.75
+
+
+def test_dispatch_set_track_volume_rejects_out_of_range(fl):
+    resp = fl._dispatch({"op": "set_track_volume", "track": 3, "value": 1.5})
+    assert resp["status"] == "error"
+
+
+def test_dispatch_set_track_pan(fl):
+    resp = fl._dispatch({"op": "set_track_pan", "track": 2, "value": 0.3})
+    assert resp["status"] == "ok"
+    import sys
+    mixer = sys.modules["mixer"]
+    assert mixer._track_pan[2] == 0.3
+
+
+def test_dispatch_mute_track_toggle_logic(fl):
+    import sys
+    mixer = sys.modules["mixer"]
+    # Currently unmuted; on=1 should mute
+    assert 5 not in mixer._muted
+    resp = fl._dispatch({"op": "mute_track", "track": 5, "on": 1})
+    assert resp["status"] == "ok"
+    assert 5 in mixer._muted
+    # Calling with on=1 again should be a no-op (no toggle)
+    fl._dispatch({"op": "mute_track", "track": 5, "on": 1})
+    assert 5 in mixer._muted
+    # on=0 should unmute
+    fl._dispatch({"op": "mute_track", "track": 5, "on": 0})
+    assert 5 not in mixer._muted
+    # on=0 again should be a no-op
+    fl._dispatch({"op": "mute_track", "track": 5, "on": 0})
+    assert 5 not in mixer._muted
+
+
+def test_dispatch_solo_track_toggle_logic(fl):
+    import sys
+    mixer = sys.modules["mixer"]
+    assert 5 not in mixer._soloed
+    fl._dispatch({"op": "solo_track", "track": 5, "on": 1})
+    assert 5 in mixer._soloed
+    # on=1 again — no toggle
+    fl._dispatch({"op": "solo_track", "track": 5, "on": 1})
+    assert 5 in mixer._soloed
+    fl._dispatch({"op": "solo_track", "track": 5, "on": 0})
+    assert 5 not in mixer._soloed
+
+
+def test_dispatch_route_track(fl):
+    import sys
+    mixer = sys.modules["mixer"]
+    resp = fl._dispatch({"op": "route_track", "src": 1, "dst": 4, "on": 1})
+    assert resp["status"] == "ok"
+    assert (1, 4) in mixer._routes
+    # on=0 removes
+    fl._dispatch({"op": "route_track", "src": 1, "dst": 4, "on": 0})
+    assert (1, 4) not in mixer._routes
+
+
+def test_dispatch_set_route_send_level(fl):
+    import sys
+    mixer = sys.modules["mixer"]
+    # First create the route
+    fl._dispatch({"op": "route_track", "src": 1, "dst": 4, "on": 1})
+    resp = fl._dispatch({
+        "op": "set_route_send_level", "src": 1, "dst": 4, "value": 0.5,
+    })
+    assert resp["status"] == "ok"
+    assert mixer.getRouteSendLevel(1, 4) == 0.5
+
+
+def test_dispatch_transport_play_stop(fl):
+    import sys
+    transport = sys.modules["transport"]
+    assert transport._playing is False
+    resp = fl._dispatch({"op": "transport_play"})
+    assert resp["status"] == "ok"
+    assert transport._playing is True
+    resp = fl._dispatch({"op": "transport_stop"})
+    assert resp["status"] == "ok"
+    assert transport._playing is False
+
+
+def test_dispatch_transport_record_toggle(fl):
+    import sys
+    transport = sys.modules["transport"]
+    transport._recording = False
+    fl._dispatch({"op": "transport_record", "on": 1})
+    assert transport._recording is True
+    # already armed — no-op
+    fl._dispatch({"op": "transport_record", "on": 1})
+    assert transport._recording is True
+    fl._dispatch({"op": "transport_record", "on": 0})
+    assert transport._recording is False
+
+
+def test_dispatch_transport_record_rejects_bad_on(fl):
+    resp = fl._dispatch({"op": "transport_record", "on": 2})
+    assert resp["status"] == "error"

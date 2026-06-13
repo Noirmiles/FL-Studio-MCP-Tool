@@ -374,3 +374,131 @@ def test_get_mixer_state(tmp_path):
     assert len(state.tracks) == 2
     assert state.master_chain[0].plugin_name == "Pro-L 2"
     assert state.routing[0].src == 3
+
+
+# ---- Mixer + transport write ops (Phase 3, Task 5) ---------------------
+
+def test_set_track_volume(tmp_path):
+    received = []
+    def handler(req):
+        received.append(req)
+        return {"status": "ok"}
+    with FakeFLFilesystem(tmp_path, handler):
+        _client(tmp_path).set_track_volume(3, 0.75)
+    assert received[0]["op"] == "set_track_volume"
+    assert received[0]["track"] == 3
+    assert received[0]["value"] == 0.75
+
+
+def test_set_track_volume_rejects_out_of_range(tmp_path):
+    with pytest.raises(ValueError):
+        _client(tmp_path).set_track_volume(3, 1.5)
+
+
+def test_set_track_pan(tmp_path):
+    received = []
+    def handler(req):
+        received.append(req)
+        return {"status": "ok"}
+    with FakeFLFilesystem(tmp_path, handler):
+        _client(tmp_path).set_track_pan(2, 0.3)
+    assert received[0]["op"] == "set_track_pan"
+    assert received[0]["track"] == 2
+    assert received[0]["value"] == 0.3
+
+
+def test_set_track_pan_rejects_out_of_range(tmp_path):
+    with pytest.raises(ValueError):
+        _client(tmp_path).set_track_pan(2, -0.1)
+
+
+def test_mute_track(tmp_path):
+    received = []
+    def handler(req):
+        received.append(req)
+        return {"status": "ok"}
+    with FakeFLFilesystem(tmp_path, handler):
+        _client(tmp_path).mute_track(5, True)
+        _client(tmp_path).mute_track(5, False)
+    assert received[0]["op"] == "mute_track"
+    assert received[0]["track"] == 5
+    assert received[0]["on"] == 1
+    assert received[1]["on"] == 0
+
+
+def test_solo_track(tmp_path):
+    received = []
+    def handler(req):
+        received.append(req)
+        return {"status": "ok"}
+    with FakeFLFilesystem(tmp_path, handler):
+        _client(tmp_path).solo_track(7, True)
+    assert received[0]["op"] == "solo_track"
+    assert received[0]["track"] == 7
+    assert received[0]["on"] == 1
+
+
+def test_route_track(tmp_path):
+    received = []
+    def handler(req):
+        received.append(req)
+        return {"status": "ok"}
+    with FakeFLFilesystem(tmp_path, handler):
+        _client(tmp_path).route_track(1, 4, True)
+        _client(tmp_path).route_track(1, 4, False)
+    assert received[0]["op"] == "route_track"
+    assert received[0]["src"] == 1
+    assert received[0]["dst"] == 4
+    assert received[0]["on"] == 1
+    assert received[1]["on"] == 0
+
+
+def test_set_route_send_level(tmp_path):
+    received = []
+    def handler(req):
+        received.append(req)
+        return {"status": "ok"}
+    with FakeFLFilesystem(tmp_path, handler):
+        _client(tmp_path).set_route_send_level(1, 4, 0.5)
+    assert received[0]["op"] == "set_route_send_level"
+    assert received[0]["src"] == 1
+    assert received[0]["dst"] == 4
+    assert received[0]["value"] == 0.5
+
+
+def test_set_route_send_level_rejects_out_of_range(tmp_path):
+    with pytest.raises(ValueError):
+        _client(tmp_path).set_route_send_level(1, 4, 2.0)
+
+
+def test_transport_play(tmp_path):
+    received = []
+    def handler(req):
+        received.append(req)
+        return {"status": "ok"}
+    with FakeFLFilesystem(tmp_path, handler):
+        _client(tmp_path).transport_play()
+    assert received[0]["op"] == "transport_play"
+
+
+def test_transport_stop(tmp_path):
+    received = []
+    def handler(req):
+        received.append(req)
+        return {"status": "ok"}
+    with FakeFLFilesystem(tmp_path, handler):
+        _client(tmp_path).transport_stop()
+    assert received[0]["op"] == "transport_stop"
+
+
+def test_transport_record(tmp_path):
+    received = []
+    def handler(req):
+        received.append(req)
+        return {"status": "ok"}
+    with FakeFLFilesystem(tmp_path, handler):
+        _client(tmp_path).transport_record(True)
+        _client(tmp_path).transport_record(False)
+    assert received[0]["op"] == "transport_record"
+    assert received[0]["on"] == 1
+    assert received[1]["on"] == 0

@@ -16,6 +16,8 @@ class FakeMixer:
         self._muted: set[int] = set()
         self._soloed: set[int] = set()
         self._routes: dict[tuple[int, int], float] = {(3, 0): 1.0, (1, 0): 1.0, (2, 0): 1.0}
+        # Per-route send levels (only meaningful when the route is active).
+        self._route_send_levels: dict[tuple[int, int], float] = {}
 
     def trackCount(self): return self._track_count
     def trackNumber(self): return self._focused
@@ -25,6 +27,41 @@ class FakeMixer:
     def isTrackMuted(self, idx): return idx in self._muted
     def isTrackSolo(self, idx): return idx in self._soloed
     def getRouteSendActive(self, src, dst): return 1 if (src, dst) in self._routes else 0
+
+    # --- Mixer write APIs (Phase 3, Task 5) -----------------------------
+    def setTrackVolume(self, track, value):
+        self._track_volume[track] = float(value)
+
+    def setTrackPan(self, track, value):
+        self._track_pan[track] = float(value)
+
+    def muteTrack(self, track):
+        """Toggles mute, matching real FL API."""
+        if track in self._muted:
+            self._muted.discard(track)
+        else:
+            self._muted.add(track)
+
+    def soloTrack(self, track):
+        """Toggles solo, matching real FL API."""
+        if track in self._soloed:
+            self._soloed.discard(track)
+        else:
+            self._soloed.add(track)
+
+    def setRouteToTrack(self, src, dst, value):
+        """value=1 creates the route, value=0 removes it."""
+        if value:
+            self._routes[(src, dst)] = 1.0
+        else:
+            self._routes.pop((src, dst), None)
+            self._route_send_levels.pop((src, dst), None)
+
+    def setRouteSendLevel(self, src, dst, value):
+        self._route_send_levels[(src, dst)] = float(value)
+
+    def getRouteSendLevel(self, src, dst):
+        return self._route_send_levels.get((src, dst), 0.0)
 
 
 class FakePlugins:
@@ -72,8 +109,18 @@ class FakeGeneral:
 
 
 class FakeTransport:
-    def __init__(self): self._playing = False
+    def __init__(self):
+        self._playing = False
+        self._recording = False
     def isPlaying(self): return 1 if self._playing else 0
+    def isRecording(self): return 1 if self._recording else 0
+
+    # --- Transport write APIs (Phase 3, Task 5) -------------------------
+    def start(self): self._playing = True
+    def stop(self): self._playing = False
+    def record(self):
+        """Toggles record-arm, matching real FL API."""
+        self._recording = not self._recording
 
 
 def install_fakes():
