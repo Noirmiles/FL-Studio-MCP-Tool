@@ -22,5 +22,8 @@ desktop.ini
 *.flp.bak
 local_*
 
+# Generated plugin scan (user-specific local FST paths)
+bridge/app/data/plugin_inventory.json
+
 # Superpowers brainstorm sessions
 .superpowers/
