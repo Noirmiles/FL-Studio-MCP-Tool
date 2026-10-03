@@ -17,6 +17,7 @@ and docs/superpowers/specs/2026-06-12-midi-wake-trigger.md.
 from __future__ import annotations
 
 import json
+import logging
 import os
 import time
 import uuid
@@ -28,6 +29,8 @@ from typing import Optional
 # don't need MIDI (they use the FakeFLFilesystem mock that processes
 # requests directly without needing a wake signal).
 _mido = None
+
+_log = logging.getLogger(__name__)
 
 
 def _get_mido():
@@ -477,9 +480,18 @@ class FLClient:
             outputs = mido.get_output_names()
         except Exception:  # noqa: BLE001
             return None
+        # Case-insensitive: loopMIDI keeps whatever case the user typed
+        # ("FLTune-MIDI" per INSTALL.md vs our "FLTune-Midi" default), and
+        # a mismatch would silently cost the full timeout on every request.
+        prefix = self._wake_port_prefix.casefold()
         for name in outputs:
-            if name.startswith(self._wake_port_prefix):
+            if name.casefold().startswith(prefix):
                 return name
+        _log.warning(
+            "No MIDI output port starting with %r (available: %s). FL wake "
+            "disabled; every request will wait for the %.1fs timeout.",
+            self._wake_port_prefix, ", ".join(outputs) or "none", self._timeout,
+        )
         return None
 
     def _read_response(self, resp_path: Path, req_id: str) -> dict:

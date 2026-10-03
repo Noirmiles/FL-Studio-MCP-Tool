@@ -502,3 +502,27 @@ def test_transport_record(tmp_path):
     assert received[0]["op"] == "transport_record"
     assert received[0]["on"] == 1
     assert received[1]["on"] == 0
+
+
+class _FakeMidoPorts:
+    def __init__(self, names):
+        self._names = names
+
+    def get_output_names(self):
+        return list(self._names)
+
+
+def test_find_wake_port_is_case_insensitive(tmp_path):
+    # INSTALL.md tells users to name the loopMIDI port "FLTune-MIDI"; the
+    # default prefix is "FLTune-Midi". Both must resolve.
+    client = _client(tmp_path)
+    mido = _FakeMidoPorts(["Microsoft GS Wavetable Synth 0", "FLTune-MIDI 1"])
+    assert client._find_wake_port(mido) == "FLTune-MIDI 1"
+
+
+def test_find_wake_port_returns_none_and_warns_when_missing(tmp_path, caplog):
+    client = _client(tmp_path)
+    mido = _FakeMidoPorts(["Microsoft GS Wavetable Synth 0"])
+    with caplog.at_level("WARNING", logger="app.fl_client"):
+        assert client._find_wake_port(mido) is None
+    assert "FLTune-Midi" in caplog.text
