@@ -526,3 +526,66 @@ def test_find_wake_port_returns_none_and_warns_when_missing(tmp_path, caplog):
     with caplog.at_level("WARNING", logger="app.fl_client"):
         assert client._find_wake_port(mido) is None
     assert "FLTune-Midi" in caplog.text
+
+
+# ---- set_params batch ---------------------------------------------------
+
+def test_set_params_sends_one_request_and_parses_results(tmp_path):
+    received = []
+    def handler(req):
+        received.append(req)
+        return {"status": "ok", "track": 3, "slot": 0, "results": [
+            {"param_index": 1, "status": "ok", "value": 0.25, "display": "1.2 kHz"},
+            {"param_index": 4, "status": "error", "message": "value must be 0.0..1.0"},
+        ]}
+
+    with FakeFLFilesystem(tmp_path, handler):
+        results = _client(tmp_path).set_params([(1, 0.25), (4, 1.5)], track=3, slot=0)
+
+    assert len(received) == 1
+    assert received[0]["op"] == "set_params"
+    assert (received[0]["track"], received[0]["slot"]) == (3, 0)
+    assert received[0]["writes"] == [
+        {"param_index": 1, "value": 0.25},
+        {"param_index": 4, "value": 1.5},
+    ]
+    assert results[0].ok and results[0].value == 0.25 and results[0].display == "1.2 kHz"
+    assert not results[1].ok and "0.0..1.0" in results[1].error
+
+
+def test_set_params_omits_track_slot_when_not_given(tmp_path):
+    received = []
+    def handler(req):
+        received.append(req)
+        return {"status": "ok", "results": [{"param_index": 0, "status": "ok", "value": 0.5}]}
+
+    with FakeFLFilesystem(tmp_path, handler):
+        _client(tmp_path).set_params([(0, 0.5)])
+
+    assert "track" not in received[0] and "slot" not in received[0]
+
+
+def test_set_params_empty_raises_value_error(tmp_path):
+    # Local validation — must NOT contact FL
+    with pytest.raises(ValueError):
+        FLClient(bridge_dir=tmp_path, timeout_s=1.0).set_params([])
+
+
+def test_set_params_result_count_mismatch_raises(tmp_path):
+    def handler(req):
+        return {"status": "ok", "results": [{"param_index": 0, "status": "ok", "value": 0.5}]}
+
+    with FakeFLFilesystem(tmp_path, handler):
+        with pytest.raises(FLClientError) as exc:
+            _client(tmp_path).set_params([(0, 0.5), (1, 0.5)])
+    assert "1 results for 2 writes" in str(exc.value)
+
+
+def test_set_params_malformed_results_raise_client_error(tmp_path):
+    def handler(req):
+        return {"status": "ok", "results": [{"status": "ok"}]}  # no param_index
+
+    with FakeFLFilesystem(tmp_path, handler):
+        with pytest.raises(FLClientError) as exc:
+            _client(tmp_path).set_params([(0, 0.5)])
+    assert "unexpected set_params shape" in str(exc.value)

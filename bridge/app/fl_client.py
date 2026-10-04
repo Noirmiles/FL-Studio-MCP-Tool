@@ -54,6 +54,16 @@ class ParamInfo:
 
 
 @dataclass(frozen=True)
+class ParamWriteResult:
+    """One entry of a set_params batch, as FL reported it."""
+    index: int
+    ok: bool
+    value: float = 0.0      # read back from FL after the whole batch was written
+    display: str = ""
+    error: str = ""
+
+
+@dataclass(frozen=True)
 class PluginInfo:
     track: Optional[int]
     slot: Optional[int]
@@ -189,6 +199,51 @@ class FLClient:
         if slot is not None:
             payload["slot"] = slot
         self._request(payload)
+
+    def set_params(
+        self,
+        writes: list[tuple[int, float]],
+        track: Optional[int] = None,
+        slot: Optional[int] = None,
+    ) -> list[ParamWriteResult]:
+        """Write several params on one plugin and read them back, in a
+        single round trip. Returns one result per write, in order.
+
+        Unlike set_param, an out-of-range value is not rejected here: FL
+        reports it as that entry's error so the rest of the batch still
+        applies."""
+        if not writes:
+            raise ValueError("writes must not be empty")
+        payload: dict = {
+            "op": "set_params",
+            "writes": [
+                {"param_index": int(index), "value": float(value)}
+                for index, value in writes
+            ],
+        }
+        if track is not None:
+            payload["track"] = track
+        if slot is not None:
+            payload["slot"] = slot
+        resp = self._request(payload)
+        try:
+            results = [
+                ParamWriteResult(
+                    index=int(r["param_index"]),
+                    ok=r["status"] == "ok",
+                    value=float(r.get("value", 0.0)),
+                    display=str(r.get("display", "")),
+                    error=str(r.get("message", "")),
+                )
+                for r in resp["results"]
+            ]
+        except (TypeError, KeyError, ValueError, AttributeError) as exc:
+            raise FLClientError(f"FL returned unexpected set_params shape: {exc}") from exc
+        if len(results) != len(writes):
+            raise FLClientError(
+                f"FL returned {len(results)} results for {len(writes)} writes"
+            )
+        return results
 
     def step_param(
         self,

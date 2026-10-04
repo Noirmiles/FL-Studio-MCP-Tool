@@ -243,3 +243,90 @@ def test_dispatch_transport_record_toggle(fl):
 def test_dispatch_transport_record_rejects_bad_on(fl):
     resp = fl._dispatch({"op": "transport_record", "on": 2})
     assert resp["status"] == "error"
+
+
+# ---- set_params batch (write N, read back, one round trip) -------------
+
+def test_dispatch_set_params_writes_all_and_reads_back(fl):
+    plugins = sys.modules["plugins"]
+    resp = fl._dispatch({
+        "op": "set_params", "track": 3, "slot": 0,
+        "writes": [
+            {"param_index": 1, "value": 0.25},
+            {"param_index": 4, "value": 0.75},
+        ],
+    })
+    assert resp["status"] == "ok"
+    assert (resp["track"], resp["slot"]) == (3, 0)
+    assert resp["results"] == [
+        {"param_index": 1, "status": "ok", "value": 0.25, "display": ""},
+        {"param_index": 4, "status": "ok", "value": 0.75, "display": ""},
+    ]
+    assert plugins._param_state[(3, 0, 1)] == 0.25
+    assert plugins._param_state[(3, 0, 4)] == 0.75
+
+
+def test_dispatch_set_params_reads_back_display_string(fl):
+    resp = fl._dispatch({
+        "op": "set_params", "track": 0, "slot": 9,
+        "writes": [{"param_index": 0, "value": 0.9}],
+    })
+    assert resp["results"][0]["display"] == "SOFT"
+
+
+def test_dispatch_set_params_bad_write_does_not_abort_batch(fl):
+    plugins = sys.modules["plugins"]
+    resp = fl._dispatch({
+        "op": "set_params", "track": 3, "slot": 0,
+        "writes": [
+            {"param_index": 1, "value": 1.5},        # out of range
+            {"param_index": "x", "value": 0.5},      # unparseable
+            {"param_index": 2, "value": 0.5},        # fine
+        ],
+    })
+    assert resp["status"] == "ok"
+    statuses = [r["status"] for r in resp["results"]]
+    assert statuses == ["error", "error", "ok"]
+    assert "0.0..1.0" in resp["results"][0]["message"]
+    assert (3, 0, 1) not in plugins._param_state
+    assert plugins._param_state[(3, 0, 2)] == 0.5
+
+
+def test_dispatch_set_params_reads_back_after_all_writes(fl):
+    """Two writes to the same param: both results report the settled value."""
+    resp = fl._dispatch({
+        "op": "set_params", "track": 3, "slot": 0,
+        "writes": [
+            {"param_index": 1, "value": 0.2},
+            {"param_index": 1, "value": 0.6},
+        ],
+    })
+    assert [r["value"] for r in resp["results"]] == [0.6, 0.6]
+
+
+def test_dispatch_set_params_empty_slot_is_plugin_not_valid(fl):
+    resp = fl._dispatch({
+        "op": "set_params", "track": 3, "slot": 5,
+        "writes": [{"param_index": 0, "value": 0.5}],
+    })
+    assert resp["status"] == "error"
+    assert "Plugin not valid" in resp["message"]
+
+
+@pytest.mark.parametrize("writes", [None, [], "nope", [{"param_index": 0, "value": 0.5}] * 257])
+def test_dispatch_set_params_rejects_bad_writes_list(fl, writes):
+    resp = fl._dispatch({"op": "set_params", "track": 3, "slot": 0, "writes": writes})
+    assert resp["status"] == "error"
+
+
+def test_set_params_end_to_end_through_client(fl, tmp_path):
+    """FLClient.set_params against the real script dispatch over file IPC."""
+    from app.fl_client import FLClient
+    from tests.fake_fl_filesystem import FakeFLFilesystem
+
+    with FakeFLFilesystem(tmp_path, fl._dispatch):
+        results = FLClient(bridge_dir=tmp_path, timeout_s=2.0).set_params(
+            [(0, 0.9), (0, 1.5)], track=0, slot=9,
+        )
+    assert results[0].ok and results[0].value == 0.9 and results[0].display == "SOFT"
+    assert not results[1].ok and "0.0..1.0" in results[1].error

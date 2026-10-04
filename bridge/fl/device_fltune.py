@@ -207,6 +207,8 @@ def _dispatch(req):
         return _get_selected_plugin(req)
     if op == "set_param":
         return _set_param(req)
+    if op == "set_params":
+        return _set_params(req)
     if op == "step_param":
         return _step_param(req)
     if op == "get_all_tracks":
@@ -260,6 +262,86 @@ def _set_param(req):
         return {"status": "error", "message": "setParamValue failed: %s" % exc}
 
     return {"status": "ok"}
+
+
+# Upper bound on writes in one set_params batch. Everything runs inside a
+# single OnMidiMsg callback, so an unbounded batch would stall FL's UI.
+_MAX_BATCH_WRITES = 256
+
+
+def _set_params(req):
+    """Apply N param writes to ONE plugin and read each back, in one round trip.
+
+    A bad write doesn't abort the batch: `results` matches `writes`
+    position for position and each entry carries its own status. The
+    read-back runs after ALL writes so linked params report the value
+    they settled on, not the value we asked for.
+    """
+    writes = req.get("writes")
+    if not isinstance(writes, list) or not writes:
+        return {"status": "error", "message": "writes must be a non-empty list"}
+    if len(writes) > _MAX_BATCH_WRITES:
+        return {
+            "status": "error",
+            "message": "too many writes: %d (max %d)" % (len(writes), _MAX_BATCH_WRITES),
+        }
+
+    track, slot = _resolve_track_slot(req)
+    try:
+        name = plugins.getPluginName(track, slot, 0)
+    except Exception:  # noqa: BLE001
+        name = ""
+    if not name:
+        # Same wording FL uses for a single set_param on an empty slot, so
+        # the app's dead-target handling catches both.
+        return {
+            "status": "error",
+            "message": "Plugin not valid: no plugin at track %d slot %d" % (track, slot),
+        }
+
+    results = []
+    for w in writes:
+        try:
+            param_index = int(w.get("param_index"))
+            value = float(w.get("value"))
+        except (AttributeError, TypeError, ValueError) as exc:
+            results.append({
+                "param_index": -1, "status": "error",
+                "message": "bad param_index or value: %s" % exc,
+            })
+            continue
+        if not (0.0 <= value <= 1.0):
+            results.append({
+                "param_index": param_index, "status": "error",
+                "message": "value must be 0.0..1.0",
+            })
+            continue
+        try:
+            plugins.setParamValue(value, param_index, track, slot)
+        except Exception as exc:  # noqa: BLE001
+            results.append({
+                "param_index": param_index, "status": "error",
+                "message": "setParamValue failed: %s" % exc,
+            })
+            continue
+        results.append({"param_index": param_index, "status": "ok"})
+
+    for r in results:
+        if r["status"] != "ok":
+            continue
+        try:
+            r["value"] = float(plugins.getParamValue(r["param_index"], track, slot))
+        except Exception as exc:  # noqa: BLE001
+            r["status"] = "error"
+            r["message"] = "read-back failed: %s" % exc
+            continue
+        try:
+            display = plugins.getParamValueString(r["param_index"], track, slot)
+        except Exception:  # noqa: BLE001
+            display = ""
+        r["display"] = "" if display is None else str(display)
+
+    return {"status": "ok", "track": track, "slot": slot, "results": results}
 
 
 def _step_param(req):
