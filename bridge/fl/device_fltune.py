@@ -239,7 +239,30 @@ def _dispatch(req):
         return _transport_stop(req)
     if op == "transport_record":
         return _transport_record(req)
+    if op == "select_track":
+        return _select_track(req)
     return {"status": "error", "message": "unknown op: %r" % op}
+
+
+def _select_track(req):
+    """Focus a mixer track via the API.
+
+    UI automation that clicks the FX-slot column MUST call this first: that
+    column always shows whichever track is currently selected, so clicking
+    it without selecting the target track edits the WRONG track's slots.
+    """
+    track = req.get("track")
+    if not isinstance(track, int) or track < 0:
+        return {"status": "error", "message": "track must be a non-negative int"}
+    try:
+        mixer.setTrackNumber(track)
+    except Exception as exc:  # noqa: BLE001
+        return {"status": "error", "message": "setTrackNumber failed: %s" % exc}
+    try:
+        now = mixer.trackNumber()
+    except Exception:
+        now = track
+    return {"status": "ok", "track": now}
 
 
 def _set_param(req):

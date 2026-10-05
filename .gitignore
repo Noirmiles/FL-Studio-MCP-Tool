@@ -27,3 +27,7 @@ bridge/app/data/plugin_inventory.json
 
 # Superpowers brainstorm sessions
 .superpowers/
+
+# preset-fix run artifacts (screenshots of the desktop + per-run logs)
+reports/*.png
+reports/preset-fix_*.log

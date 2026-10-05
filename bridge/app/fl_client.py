@@ -220,7 +220,20 @@ class FLClient:
             payload["track"] = track
         if slot is not None:
             payload["slot"] = slot
-        self._request(payload)
+        # A freshly-loaded plugin can report "Plugin not valid" for a beat
+        # while FL finishes instantiating it. Retry briefly before failing —
+        # this is what makes automated chain-building reliable.
+        last: Optional[FLClientError] = None
+        for attempt in range(4):
+            try:
+                self._request(payload)
+                return
+            except FLClientError as exc:
+                if "not valid" not in str(exc).lower():
+                    raise
+                last = exc
+                time.sleep(0.25 * (attempt + 1))
+        raise last if last else FLClientError("set_param failed")
 
     def set_params(
         self,
@@ -462,6 +475,19 @@ class FLClient:
             "value": float(value),
         })
 
+    def select_track(self, track: int) -> int:
+        """Focus a mixer track. Returns the track FL reports as focused.
+
+        UI automation that clicks the mixer's FX-slot column MUST call this
+        first — that column reflects the *selected* track, so clicking it
+        without selecting the target edits the wrong track.
+        """
+        resp = self._request({"op": "select_track", "track": int(track)})
+        try:
+            return int(resp.get("track", track))
+        except (TypeError, ValueError):
+            return track
+
     def transport_play(self) -> None:
         self._request({"op": "transport_play"})
 
@@ -616,7 +642,15 @@ class FLClient:
         try:
             resp = json.loads(raw)
         except json.JSONDecodeError as exc:
-            raise FLClientError(f"FL returned malformed JSON: {exc}") from exc
+            # FL can write the same response more than once (e.g. the control
+            # surface is bound to two MIDI inputs, so two script instances
+            # answer the same request). That yields a file holding several
+            # concatenated JSON objects: "{...}\n{...}\n". Decode just the
+            # first complete object and carry on — they're identical.
+            try:
+                resp, _end = json.JSONDecoder().raw_decode(raw.lstrip())
+            except (json.JSONDecodeError, ValueError):
+                raise FLClientError(f"FL returned malformed JSON: {exc}") from exc
 
         if resp.get("id") != req_id:
             raise FLClientError(
