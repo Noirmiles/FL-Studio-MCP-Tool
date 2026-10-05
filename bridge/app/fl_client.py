@@ -61,6 +61,28 @@ class ParamWriteResult:
     value: float = 0.0      # read back from FL after the whole batch was written
     display: str = ""
     error: str = ""
+    before: Optional[float] = None  # value just before the write; None = unknown
+
+
+@dataclass(frozen=True)
+class ParamBatch:
+    """A set_params response: the target FL resolved plus per-write results."""
+    track: Optional[int]
+    slot: Optional[int]
+    plugin_name: str
+    results: list[ParamWriteResult]
+
+
+@dataclass(frozen=True)
+class WriteEcho:
+    """What FL reported around a mixer write. Toggles use 0.0 / 1.0. Both
+    are None when the installed script predates before/after reporting."""
+    before: Optional[float] = None
+    after: Optional[float] = None
+
+
+def _opt_float(v) -> Optional[float]:
+    return None if v is None else float(v)
 
 
 @dataclass(frozen=True)
@@ -205,13 +227,15 @@ class FLClient:
         writes: list[tuple[int, float]],
         track: Optional[int] = None,
         slot: Optional[int] = None,
-    ) -> list[ParamWriteResult]:
+        expect_plugin: Optional[str] = None,
+    ) -> ParamBatch:
         """Write several params on one plugin and read them back, in a
-        single round trip. Returns one result per write, in order.
+        single round trip. `results` holds one entry per write, in order.
 
         Unlike set_param, an out-of-range value is not rejected here: FL
         reports it as that entry's error so the rest of the batch still
-        applies."""
+        applies. With `expect_plugin`, FL refuses the whole batch unless
+        that plugin is the one in the slot."""
         if not writes:
             raise ValueError("writes must not be empty")
         payload: dict = {
@@ -225,6 +249,8 @@ class FLClient:
             payload["track"] = track
         if slot is not None:
             payload["slot"] = slot
+        if expect_plugin:
+            payload["expect_plugin"] = expect_plugin
         resp = self._request(payload)
         try:
             results = [
@@ -234,16 +260,23 @@ class FLClient:
                     value=float(r.get("value", 0.0)),
                     display=str(r.get("display", "")),
                     error=str(r.get("message", "")),
+                    before=_opt_float(r.get("before")),
                 )
                 for r in resp["results"]
             ]
+            batch = ParamBatch(
+                track=resp.get("track", track),
+                slot=resp.get("slot", slot),
+                plugin_name=str(resp.get("plugin_name") or ""),
+                results=results,
+            )
         except (TypeError, KeyError, ValueError, AttributeError) as exc:
             raise FLClientError(f"FL returned unexpected set_params shape: {exc}") from exc
         if len(results) != len(writes):
             raise FLClientError(
                 f"FL returned {len(results)} results for {len(writes)} writes"
             )
-        return results
+        return batch
 
     def step_param(
         self,
@@ -366,53 +399,63 @@ class FLClient:
             raise FLClientError(f"FL returned unexpected get_mixer_state shape: {exc}") from exc
 
     # --- Mixer + transport write ops (Phase 3, Task 5) -----------------
-    # All return None on success and raise FLClientError (or ValueError
-    # for local validation) on failure.
+    # All raise FLClientError (or ValueError for local validation) on
+    # failure. The mixer writes return what FL saw before and after.
 
-    def set_track_volume(self, track: int, value: float) -> None:
+    def _write(self, payload: dict) -> WriteEcho:
+        resp = self._request(payload)
+        try:
+            return WriteEcho(
+                before=_opt_float(resp.get("before")),
+                after=_opt_float(resp.get("after")),
+            )
+        except (TypeError, ValueError) as exc:
+            raise FLClientError(f"FL returned unexpected {payload['op']} shape: {exc}") from exc
+
+    def set_track_volume(self, track: int, value: float) -> WriteEcho:
         if not (0.0 <= value <= 1.0):
             raise ValueError(f"value must be in [0.0, 1.0], got {value}")
-        self._request({
+        return self._write({
             "op": "set_track_volume",
             "track": int(track),
             "value": float(value),
         })
 
-    def set_track_pan(self, track: int, value: float) -> None:
+    def set_track_pan(self, track: int, value: float) -> WriteEcho:
         if not (0.0 <= value <= 1.0):
             raise ValueError(f"value must be in [0.0, 1.0], got {value}")
-        self._request({
+        return self._write({
             "op": "set_track_pan",
             "track": int(track),
             "value": float(value),
         })
 
-    def mute_track(self, track: int, on: bool) -> None:
-        self._request({
+    def mute_track(self, track: int, on: bool) -> WriteEcho:
+        return self._write({
             "op": "mute_track",
             "track": int(track),
             "on": 1 if on else 0,
         })
 
-    def solo_track(self, track: int, on: bool) -> None:
-        self._request({
+    def solo_track(self, track: int, on: bool) -> WriteEcho:
+        return self._write({
             "op": "solo_track",
             "track": int(track),
             "on": 1 if on else 0,
         })
 
-    def route_track(self, src: int, dst: int, on: bool) -> None:
-        self._request({
+    def route_track(self, src: int, dst: int, on: bool) -> WriteEcho:
+        return self._write({
             "op": "route_track",
             "src": int(src),
             "dst": int(dst),
             "on": 1 if on else 0,
         })
 
-    def set_route_send_level(self, src: int, dst: int, value: float) -> None:
+    def set_route_send_level(self, src: int, dst: int, value: float) -> WriteEcho:
         if not (0.0 <= value <= 1.0):
             raise ValueError(f"value must be in [0.0, 1.0], got {value}")
-        self._request({
+        return self._write({
             "op": "set_route_send_level",
             "src": int(src),
             "dst": int(dst),

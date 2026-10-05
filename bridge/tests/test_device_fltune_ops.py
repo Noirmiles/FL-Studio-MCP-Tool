@@ -259,9 +259,10 @@ def test_dispatch_set_params_writes_all_and_reads_back(fl):
     assert resp["status"] == "ok"
     assert (resp["track"], resp["slot"]) == (3, 0)
     assert resp["results"] == [
-        {"param_index": 1, "status": "ok", "value": 0.25, "display": ""},
-        {"param_index": 4, "status": "ok", "value": 0.75, "display": ""},
+        {"param_index": 1, "status": "ok", "before": 0.0, "value": 0.25, "display": ""},
+        {"param_index": 4, "status": "ok", "before": 0.0, "value": 0.75, "display": ""},
     ]
+    assert resp["plugin_name"] == "Pro-Q 3"
     assert plugins._param_state[(3, 0, 1)] == 0.25
     assert plugins._param_state[(3, 0, 4)] == 0.75
 
@@ -325,8 +326,11 @@ def test_set_params_end_to_end_through_client(fl, tmp_path):
     from tests.fake_fl_filesystem import FakeFLFilesystem
 
     with FakeFLFilesystem(tmp_path, fl._dispatch):
-        results = FLClient(bridge_dir=tmp_path, timeout_s=2.0).set_params(
+        batch = FLClient(bridge_dir=tmp_path, timeout_s=2.0).set_params(
             [(0, 0.9), (0, 1.5)], track=0, slot=9,
         )
+    results = batch.results
+    assert (batch.track, batch.slot, batch.plugin_name) == (0, 9, "FakeSpreader")
+    assert results[0].before == 0.0
     assert results[0].ok and results[0].value == 0.9 and results[0].display == "SOFT"
     assert not results[1].ok and "0.0..1.0" in results[1].error

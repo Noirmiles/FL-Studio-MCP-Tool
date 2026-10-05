@@ -540,7 +540,7 @@ def test_set_params_sends_one_request_and_parses_results(tmp_path):
         ]}
 
     with FakeFLFilesystem(tmp_path, handler):
-        results = _client(tmp_path).set_params([(1, 0.25), (4, 1.5)], track=3, slot=0)
+        results = _client(tmp_path).set_params([(1, 0.25), (4, 1.5)], track=3, slot=0).results
 
     assert len(received) == 1
     assert received[0]["op"] == "set_params"

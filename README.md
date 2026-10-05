@@ -23,7 +23,7 @@ recipes/         — (planned) Reusable mix chain prescriptions (JSON)
 - [ ] Plugin capability KB seed
 - [x] FL Studio control-surface bridge (file IPC + MIDI wake; param/mixer/routing/transport read & write)
 - [x] Desktop app: Plugin, Mixer, Advisor, Master Mixers pages; LLM suggestions with a step runner
-- [ ] Batched writes + read-back, snapshot/undo safety layer
+- [x] Batched writes + read-back, snapshot/undo safety layer (not yet verified against a live FL Studio)
 - [ ] Calibrated value curves (Hz/dB/ms instead of normalized 0-1)
 - [ ] Retrieval-based knowledge layer (only the relevant entries per request)
 - [ ] MCP server wrapper

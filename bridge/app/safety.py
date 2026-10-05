@@ -1,0 +1,298 @@
+"""Safety layer: snapshot / write / read back / changelog / undo for FL writes.
+
+Every write the app makes goes through SafetyLayer, which records what the
+value was before, so the last change can be put back with one click.
+
+Lives on the app side: the FL control surface can't delete or replace
+files, and it only runs when woken. The snapshot itself is taken inside FL
+though — each write op reports the value it found `before` it wrote — so
+snapshot, write and read-back cost one round trip instead of three.
+
+Undo works in groups. All writes made while a group is open (one accepted
+suggestion) are undone together, newest first; a write outside any group
+(a manual slider edit) is its own undo step. The log keeps the last
+MAX_ENTRIES writes in memory and is deliberately not saved to disk: values
+recorded against one project must not be replayed into another after a
+restart.
+
+Not undoable: load_plugin (a manual step), transport, step_param, and any
+write whose `before` FL couldn't report (an older control surface script).
+
+Modelled on safety.py from flstudio-mcp
+(https://github.com/rosasynthesiz/flstudio-mcp), used under the MIT License:
+
+    MIT License
+
+    Copyright (c) 2026 rosasynthesiz
+
+    Permission is hereby granted, free of charge, to any person obtaining a copy
+    of this software and associated documentation files (the "Software"), to deal
+    in the Software without restriction, including without limitation the rights
+    to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+    copies of the Software, and to permit persons to whom the Software is
+    furnished to do so, subject to the following conditions:
+
+    The above copyright notice and this permission notice shall be included in all
+    copies or substantial portions of the Software.
+
+    THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+    IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+    FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+    AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+    LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+    OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+    SOFTWARE.
+"""
+from __future__ import annotations
+
+import threading
+import time
+from collections import deque
+from dataclasses import dataclass, field
+from typing import Optional
+
+from app.fl_client import FLClient, FLClientError, ParamBatch, WriteEcho
+
+MAX_ENTRIES = 50
+
+# A restored param counts as back in place when FL reads it within this of
+# the recorded value (normalized 0..1).
+_RESTORE_TOLERANCE = 0.005
+
+# Two values closer than this are "no change" and not worth an undo step.
+_NOOP_EPSILON = 1e-6
+
+
+class ChangeLog:
+    """Rolling log of the last MAX_ENTRIES writes. Thread-safe: the FL
+    worker thread appends, the GUI thread opens groups and reads."""
+
+    def __init__(self, max_entries: int = MAX_ENTRIES) -> None:
+        self._lock = threading.Lock()
+        self._dq: deque = deque(maxlen=max_entries)
+        self._next_group = 0
+        self._open: Optional[tuple[int, str]] = None  # (group id, label)
+
+    def begin_group(self, label: str) -> None:
+        """Writes logged from now until end_group() undo as one step."""
+        with self._lock:
+            self._next_group += 1
+            self._open = (self._next_group, label)
+
+    def end_group(self) -> None:
+        with self._lock:
+            self._open = None
+
+    def append(self, entry: dict, label: str) -> None:
+        """Log one write. `label` names it when no group is open."""
+        with self._lock:
+            if self._open is not None:
+                group, label = self._open
+            else:
+                self._next_group += 1
+                group = self._next_group
+            self._dq.append(dict(entry, group=group, label=label, ts=time.time()))
+
+    def pop_last_group(self) -> list[dict]:
+        """Remove and return the newest undo step, newest write first."""
+        with self._lock:
+            if not self._dq:
+                return []
+            group = self._dq[-1]["group"]
+            entries = []
+            while self._dq and self._dq[-1]["group"] == group:
+                entries.append(self._dq.pop())
+            return entries
+
+    def peek_label(self) -> Optional[str]:
+        """Label of the step Undo would revert, or None if the log is empty."""
+        with self._lock:
+            return self._dq[-1]["label"] if self._dq else None
+
+    def recent(self, n: int = 10) -> list[dict]:
+        with self._lock:
+            return list(self._dq)[-n:]
+
+    def __len__(self) -> int:
+        with self._lock:
+            return len(self._dq)
+
+
+@dataclass(frozen=True)
+class UndoResult:
+    label: str                 # what was undone; "" when there was nothing
+    restored: int = 0          # writes put back
+    problems: list[str] = field(default_factory=list)
+
+    @property
+    def ok(self) -> bool:
+        return bool(self.label) and not self.problems
+
+
+def _changed(before: Optional[float], after: float) -> bool:
+    return before is not None and abs(before - after) > _NOOP_EPSILON
+
+
+class SafetyLayer:
+    """FLClient's write methods, with every reversible change logged."""
+
+    def __init__(self, client: FLClient, log: Optional[ChangeLog] = None) -> None:
+        self._client = client
+        self._log = log if log is not None else ChangeLog()
+        # Cleared when FL answers "unknown op" to set_params: the installed
+        # script predates batching, so single writes go out un-snapshotted.
+        self._batch_supported = True
+
+    @property
+    def log(self) -> ChangeLog:
+        return self._log
+
+    # --- plugin params --------------------------------------------------
+
+    def set_params(
+        self,
+        writes: list[tuple[int, float]],
+        track: Optional[int] = None,
+        slot: Optional[int] = None,
+    ) -> ParamBatch:
+        batch = self._client.set_params(writes, track=track, slot=slot)
+        items = [
+            {"index": r.index, "before": r.before, "after": r.value}
+            for r, (_, wanted) in zip(batch.results, writes)
+            if r.ok and _changed(r.before, float(wanted))
+        ]
+        if items:
+            where = f"track {batch.track} slot {(batch.slot or 0) + 1}"
+            self._log.append(
+                {
+                    "op": "set_params",
+                    "track": batch.track,
+                    "slot": batch.slot,
+                    "plugin_name": batch.plugin_name,
+                    "items": items,
+                },
+                label=f"{len(items)} param(s) on {batch.plugin_name or 'plugin'} ({where})",
+            )
+        return batch
+
+    def set_param(
+        self,
+        param_index: int,
+        value: float,
+        track: Optional[int] = None,
+        slot: Optional[int] = None,
+    ) -> None:
+        """Single write, sent as a one-entry batch so FL snapshots it."""
+        if not (0.0 <= value <= 1.0):
+            raise ValueError(f"value must be in [0.0, 1.0], got {value}")
+        if self._batch_supported:
+            try:
+                batch = self.set_params([(param_index, value)], track=track, slot=slot)
+            except FLClientError as exc:
+                if "unknown op" not in str(exc):
+                    raise
+                self._batch_supported = False
+            else:
+                result = batch.results[0]
+                if not result.ok:
+                    raise FLClientError(result.error or "FL rejected the write")
+                return
+        self._client.set_param(param_index, value, track=track, slot=slot)
+
+    # --- mixer -----------------------------------------------------------
+
+    def _record(self, op: str, target: dict, wanted: float, echo: WriteEcho, label: str) -> None:
+        if _changed(echo.before, wanted):
+            self._log.append(
+                dict(target, op=op, before=echo.before, after=wanted), label=label
+            )
+
+    def set_track_volume(self, track: int, value: float) -> None:
+        echo = self._client.set_track_volume(track, value)
+        self._record("set_track_volume", {"track": track}, value, echo, f"volume on track {track}")
+
+    def set_track_pan(self, track: int, value: float) -> None:
+        echo = self._client.set_track_pan(track, value)
+        self._record("set_track_pan", {"track": track}, value, echo, f"pan on track {track}")
+
+    def mute_track(self, track: int, on: bool) -> None:
+        echo = self._client.mute_track(track, on)
+        self._record("mute_track", {"track": track}, float(bool(on)), echo, f"mute on track {track}")
+
+    def solo_track(self, track: int, on: bool) -> None:
+        echo = self._client.solo_track(track, on)
+        self._record("solo_track", {"track": track}, float(bool(on)), echo, f"solo on track {track}")
+
+    def route_track(self, src: int, dst: int, on: bool) -> None:
+        echo = self._client.route_track(src, dst, on)
+        self._record(
+            "route_track", {"src": src, "dst": dst}, float(bool(on)), echo,
+            f"route {src} → {dst}",
+        )
+
+    def set_route_send_level(self, src: int, dst: int, value: float) -> None:
+        echo = self._client.set_route_send_level(src, dst, value)
+        self._record(
+            "set_route_send_level", {"src": src, "dst": dst}, value, echo,
+            f"send level {src} → {dst}",
+        )
+
+    # --- undo ------------------------------------------------------------
+
+    def undo_last(self) -> UndoResult:
+        """Put back the newest undo step. Entries leave the log even when a
+        restore fails, so one bad entry can't block the ones behind it."""
+        entries = self._log.pop_last_group()
+        if not entries:
+            return UndoResult(label="")
+        restored = 0
+        problems: list[str] = []
+        for entry in entries:
+            try:
+                n, issues = self._restore(entry)
+            except (FLClientError, ValueError) as exc:
+                problems.append(f"{entry['label']}: {exc}")
+                continue
+            restored += n
+            problems.extend(issues)
+        return UndoResult(label=entries[0]["label"], restored=restored, problems=problems)
+
+    def _restore(self, entry: dict) -> tuple[int, list[str]]:
+        """Replay one entry's `before` values straight through the client
+        (an undo is not itself logged). Returns (writes restored, problems)."""
+        op = entry["op"]
+        if op == "set_params":
+            # A param written twice goes back to its oldest recorded value.
+            oldest: dict[int, float] = {}
+            for item in entry["items"]:
+                oldest.setdefault(item["index"], item["before"])
+            writes = list(oldest.items())
+            batch = self._client.set_params(
+                writes, track=entry["track"], slot=entry["slot"],
+                expect_plugin=entry["plugin_name"] or None,
+            )
+            issues = []
+            for r, (index, before) in zip(batch.results, writes):
+                if not r.ok:
+                    issues.append(f"param [{index}]: {r.error}")
+                elif abs(r.value - before) > _RESTORE_TOLERANCE:
+                    issues.append(
+                        f"param [{index}] reads {r.value:.3f} after restoring {before:.3f}"
+                    )
+            return len(writes) - len(issues), issues
+        before = entry["before"]
+        if op == "set_track_volume":
+            self._client.set_track_volume(entry["track"], before)
+        elif op == "set_track_pan":
+            self._client.set_track_pan(entry["track"], before)
+        elif op == "mute_track":
+            self._client.mute_track(entry["track"], bool(before))
+        elif op == "solo_track":
+            self._client.solo_track(entry["track"], bool(before))
+        elif op == "route_track":
+            self._client.route_track(entry["src"], entry["dst"], bool(before))
+        elif op == "set_route_send_level":
+            self._client.set_route_send_level(entry["src"], entry["dst"], before)
+        else:
+            raise ValueError(f"no restore for op {op!r}")
+        return 1, []

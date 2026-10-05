@@ -273,9 +273,10 @@ def _set_params(req):
     """Apply N param writes to ONE plugin and read each back, in one round trip.
 
     A bad write doesn't abort the batch: `results` matches `writes`
-    position for position and each entry carries its own status. The
-    read-back runs after ALL writes so linked params report the value
-    they settled on, not the value we asked for.
+    position for position and each entry carries its own status. Each
+    param's `before` is read just ahead of its own write (the app's undo
+    snapshot). The read-back runs after ALL writes so linked params report
+    the value they settled on, not the value we asked for.
     """
     writes = req.get("writes")
     if not isinstance(writes, list) or not writes:
@@ -298,6 +299,15 @@ def _set_params(req):
             "status": "error",
             "message": "Plugin not valid: no plugin at track %d slot %d" % (track, slot),
         }
+    # Undo passes the plugin it recorded values for; refuse to write those
+    # values into a different plugin that has since taken the slot.
+    expect = req.get("expect_plugin")
+    if isinstance(expect, str) and expect and expect != name:
+        return {
+            "status": "error",
+            "message": "plugin changed: expected %r at track %d slot %d, found %r"
+                       % (expect, track, slot, name),
+        }
 
     results = []
     for w in writes:
@@ -316,6 +326,12 @@ def _set_params(req):
                 "message": "value must be 0.0..1.0",
             })
             continue
+        # Snapshot for undo. None = unreadable, so the app won't offer to
+        # restore it.
+        try:
+            before = float(plugins.getParamValue(param_index, track, slot))
+        except Exception:  # noqa: BLE001
+            before = None
         try:
             plugins.setParamValue(value, param_index, track, slot)
         except Exception as exc:  # noqa: BLE001
@@ -324,7 +340,7 @@ def _set_params(req):
                 "message": "setParamValue failed: %s" % exc,
             })
             continue
-        results.append({"param_index": param_index, "status": "ok"})
+        results.append({"param_index": param_index, "status": "ok", "before": before})
 
     for r in results:
         if r["status"] != "ok":
@@ -341,7 +357,10 @@ def _set_params(req):
             display = ""
         r["display"] = "" if display is None else str(display)
 
-    return {"status": "ok", "track": track, "slot": slot, "results": results}
+    return {
+        "status": "ok", "track": track, "slot": slot,
+        "plugin_name": name, "results": results,
+    }
 
 
 def _step_param(req):
@@ -622,6 +641,25 @@ def _get_selected_plugin(req):
 # FL's mute/solo/record APIs are TOGGLES — they have no "set state" form.
 # So the on/off ops below read the current state and only invoke the
 # toggling API when the system would otherwise be in the wrong state.
+#
+# Mixer writes answer with `before` / `after` so the app can snapshot and
+# undo in the same round trip. Either is None when FL can't report it.
+
+def _read(fn, *args):
+    """fn(*args) as a float, or None if this FL build can't answer."""
+    try:
+        return float(fn(*args))
+    except Exception:  # noqa: BLE001
+        return None
+
+
+def _send_level(src, dst):
+    # The getter's name differs across FL API versions.
+    getter = getattr(mixer, "getRouteSendLevel", None) or getattr(mixer, "getRouteToLevel", None)
+    if getter is None:
+        return None
+    return _read(getter, src, dst)
+
 
 def _set_track_volume(req):
     try:
@@ -633,11 +671,12 @@ def _set_track_volume(req):
         return {"status": "error", "message": "track must be >= 0"}
     if not (0.0 <= value <= 1.0):
         return {"status": "error", "message": "value must be 0.0..1.0"}
+    before = _read(mixer.getTrackVolume, track)
     try:
         mixer.setTrackVolume(track, value)
     except Exception as exc:  # noqa: BLE001
         return {"status": "error", "message": "setTrackVolume failed: %s" % exc}
-    return {"status": "ok"}
+    return {"status": "ok", "before": before, "after": _read(mixer.getTrackVolume, track)}
 
 
 def _set_track_pan(req):
@@ -650,11 +689,12 @@ def _set_track_pan(req):
         return {"status": "error", "message": "track must be >= 0"}
     if not (0.0 <= value <= 1.0):
         return {"status": "error", "message": "value must be 0.0..1.0"}
+    before = _read(mixer.getTrackPan, track)
     try:
         mixer.setTrackPan(track, value)
     except Exception as exc:  # noqa: BLE001
         return {"status": "error", "message": "setTrackPan failed: %s" % exc}
-    return {"status": "ok"}
+    return {"status": "ok", "before": before, "after": _read(mixer.getTrackPan, track)}
 
 
 def _mute_track(req):
@@ -676,7 +716,10 @@ def _mute_track(req):
             mixer.muteTrack(track)  # toggles
         except Exception as exc:  # noqa: BLE001
             return {"status": "error", "message": "muteTrack failed: %s" % exc}
-    return {"status": "ok"}
+    return {
+        "status": "ok", "before": 1.0 if current else 0.0,
+        "after": _read(mixer.isTrackMuted, track),
+    }
 
 
 def _solo_track(req):
@@ -698,7 +741,10 @@ def _solo_track(req):
             mixer.soloTrack(track)  # toggles
         except Exception as exc:  # noqa: BLE001
             return {"status": "error", "message": "soloTrack failed: %s" % exc}
-    return {"status": "ok"}
+    return {
+        "status": "ok", "before": 1.0 if current else 0.0,
+        "after": _read(mixer.isTrackSolo, track),
+    }
 
 
 def _route_track(req):
@@ -712,11 +758,15 @@ def _route_track(req):
         return {"status": "error", "message": "src and dst must be >= 0"}
     if on not in (0, 1):
         return {"status": "error", "message": "on must be 0 or 1"}
+    before = _read(mixer.getRouteSendActive, src, dst)
     try:
         mixer.setRouteToTrack(src, dst, on)
     except Exception as exc:  # noqa: BLE001
         return {"status": "error", "message": "setRouteToTrack failed: %s" % exc}
-    return {"status": "ok"}
+    return {
+        "status": "ok", "before": before,
+        "after": _read(mixer.getRouteSendActive, src, dst),
+    }
 
 
 def _set_route_send_level(req):
@@ -730,11 +780,12 @@ def _set_route_send_level(req):
         return {"status": "error", "message": "src and dst must be >= 0"}
     if not (0.0 <= value <= 1.0):
         return {"status": "error", "message": "value must be 0.0..1.0"}
+    before = _send_level(src, dst)
     try:
         mixer.setRouteSendLevel(src, dst, value)
     except Exception as exc:  # noqa: BLE001
         return {"status": "error", "message": "setRouteSendLevel failed: %s" % exc}
-    return {"status": "ok"}
+    return {"status": "ok", "before": before, "after": _send_level(src, dst)}
 
 
 def _transport_play(req):
