@@ -291,6 +291,40 @@ class FLClient:
             )
         return batch
 
+    def get_params(
+        self,
+        indices: list[int],
+        track: Optional[int] = None,
+        slot: Optional[int] = None,
+    ) -> PluginInfo:
+        """Read name, value and display for just these params. Indices FL
+        could not read are missing from the result."""
+        if not indices:
+            raise ValueError("indices must not be empty")
+        payload: dict = {"op": "get_params", "indices": [int(i) for i in indices]}
+        if track is not None:
+            payload["track"] = track
+        if slot is not None:
+            payload["slot"] = slot
+        resp = self._request(payload)
+        try:
+            return PluginInfo(
+                track=resp.get("track"),
+                slot=resp.get("slot"),
+                plugin_name=resp.get("plugin_name"),
+                params=[
+                    ParamInfo(
+                        index=int(p["index"]),
+                        name=str(p.get("name", "")),
+                        value=float(p["value"]),
+                        display=str(p.get("display", "")),
+                    )
+                    for p in resp["params"]
+                ],
+            )
+        except (TypeError, KeyError, ValueError) as exc:
+            raise FLClientError(f"FL returned unexpected get_params shape: {exc}") from exc
+
     def step_param(
         self,
         param_index: int,

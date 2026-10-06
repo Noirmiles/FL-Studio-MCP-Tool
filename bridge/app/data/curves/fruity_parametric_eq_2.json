@@ -1,0 +1,9 @@
+{
+  "plugin": "Fruity Parametric EQ 2",
+  "source": "analytic",
+  "note": "freq Hz = 20 * 10^(3*norm); level dB = 36*norm - 18. Formulas and parameter names not yet checked against a live FL Studio; re-run tools/calibrate.py to replace with measured tables.",
+  "params": [
+    {"match": "band # freq", "unit": "Hz", "scale": "log", "points": [[0.0, 20.0], [1.0, 20000.0]]},
+    {"match": "band # level", "unit": "dB", "scale": "lin", "points": [[0.0, -18.0], [1.0, 18.0]]}
+  ]
+}

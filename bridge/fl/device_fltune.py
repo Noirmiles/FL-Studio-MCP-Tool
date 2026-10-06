@@ -209,6 +209,8 @@ def _dispatch(req):
         return _set_param(req)
     if op == "set_params":
         return _set_params(req)
+    if op == "get_params":
+        return _get_params(req)
     if op == "step_param":
         return _step_param(req)
     if op == "get_all_tracks":
@@ -383,6 +385,59 @@ def _set_params(req):
     return {
         "status": "ok", "track": track, "slot": slot,
         "plugin_name": name, "results": results,
+    }
+
+
+def _get_params(req):
+    """Read name, value and display for chosen params of ONE plugin.
+
+    The cheap alternative to get_selected_plugin when the caller already
+    knows which indices it cares about. Also how the app reads a display
+    string that has settled: FL updates displays a beat AFTER
+    setParamValue, so the read-back inside set_params can still show the
+    previous text. Unreadable indices are left out of `params`.
+    """
+    indices = req.get("indices")
+    if not isinstance(indices, list) or not indices:
+        return {"status": "error", "message": "indices must be a non-empty list"}
+    if len(indices) > _MAX_BATCH_WRITES:
+        return {
+            "status": "error",
+            "message": "too many indices: %d (max %d)" % (len(indices), _MAX_BATCH_WRITES),
+        }
+
+    track, slot = _resolve_track_slot(req)
+    try:
+        name = plugins.getPluginName(track, slot, 0)
+    except Exception:  # noqa: BLE001
+        name = ""
+    if not name:
+        return {
+            "status": "error",
+            "message": "Plugin not valid: no plugin at track %d slot %d" % (track, slot),
+        }
+
+    params = []
+    for raw in indices:
+        try:
+            i = int(raw)
+            pname = plugins.getParamName(i, track, slot)
+            pvalue = float(plugins.getParamValue(i, track, slot))
+        except Exception:  # noqa: BLE001
+            continue
+        try:
+            pdisplay = plugins.getParamValueString(i, track, slot)
+        except Exception:  # noqa: BLE001
+            pdisplay = ""
+        params.append({
+            "index": i,
+            "name": "" if pname is None else str(pname),
+            "value": pvalue,
+            "display": "" if pdisplay is None else str(pdisplay),
+        })
+    return {
+        "status": "ok", "track": track, "slot": slot,
+        "plugin_name": name, "params": params,
     }
 
 

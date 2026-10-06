@@ -48,12 +48,27 @@ from __future__ import annotations
 import threading
 import time
 from collections import deque
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import Optional
 
-from app.fl_client import FLClient, FLClientError, ParamBatch, WriteEcho
+from app.curves import (
+    CurveSet, Physical, canonical_unit, default_curves, parse_display,
+)
+from app.fl_client import (
+    FLClient, FLClientError, ParamBatch, ParamWriteResult, WriteEcho,
+)
 
 MAX_ENTRIES = 50
+
+# FL refreshes a plugin's display string a beat after setParamValue;
+# reading sooner returns the previous text. Measured 2026-08-08 (see
+# tools/dial.py): 0.15 s is enough, 0.25 s leaves margin.
+SETTLE_S = 0.25
+
+# A real-unit write counts as on target when the plugin's display is
+# within 5% of it, or within 0.5 of it for values near zero (dB).
+_TARGET_TOLERANCE = 0.05
+_TARGET_TOLERANCE_ABS = 0.5
 
 # A restored param counts as back in place when FL reads it within this of
 # the recorded value (normalized 0..1).
@@ -133,12 +148,39 @@ def _changed(before: Optional[float], after: float) -> bool:
     return before is not None and abs(before - after) > _NOOP_EPSILON
 
 
+def _off_target(want: Optional[Physical], display: str) -> str:
+    """'' when the plugin shows what was asked for (or we can't tell);
+    otherwise a message saying what it shows instead."""
+    if want is None:
+        return ""
+    shown = parse_display(display)
+    if shown is None:
+        return ""
+    value, unit = shown
+    want_unit, mult = canonical_unit(want.unit)
+    if unit and unit.lower() != want_unit.lower():
+        return ""   # display is in some other unit; nothing to compare
+    target = want.target * mult
+    tolerance = max(abs(target) * _TARGET_TOLERANCE, _TARGET_TOLERANCE_ABS)
+    if abs(value - target) <= tolerance:
+        return ""
+    return f"wanted {want.target:g} {want.unit}, plugin shows {display.strip()}"
+
+
 class SafetyLayer:
     """FLClient's write methods, with every reversible change logged."""
 
-    def __init__(self, client: FLClient, log: Optional[ChangeLog] = None) -> None:
+    def __init__(
+        self,
+        client: FLClient,
+        log: Optional[ChangeLog] = None,
+        curves: Optional[CurveSet] = None,
+        settle_s: float = SETTLE_S,
+    ) -> None:
         self._client = client
         self._log = log if log is not None else ChangeLog()
+        self._curves = curves if curves is not None else default_curves()
+        self._settle_s = settle_s
         # Cleared when FL answers "unknown op" to set_params: the installed
         # script predates batching, so single writes go out un-snapshotted.
         self._batch_supported = True
@@ -151,10 +193,77 @@ class SafetyLayer:
 
     def set_params(
         self,
-        writes: list[tuple[int, float]],
+        writes: list[tuple],
         track: Optional[int] = None,
         slot: Optional[int] = None,
+        settle: bool = False,
     ) -> ParamBatch:
+        """Write a batch. Each write is (index, value) with a normalized
+        float, or (index, Physical) to ask in real units; those are
+        converted through the plugin's calibrated curve first, and a write
+        with no usable curve fails on its own without stopping the rest.
+
+        With `settle`, wait for FL to refresh its display strings and
+        re-read them, so `display` is what the plugin shows now, and a
+        real-unit write that landed off target is reported as failed."""
+        if any(isinstance(v, Physical) for _, v in writes):
+            return self._set_params_physical(writes, track, slot, settle)
+        batch = self._write_logged(writes, track, slot)
+        return self._settled(batch, {}) if settle else batch
+
+    def _set_params_physical(self, writes, track, slot, settle) -> ParamBatch:
+        wanted = {i: v for i, v in writes if isinstance(v, Physical)}
+        info = self._client.get_params(sorted(wanted), track=track, slot=slot)
+        names = {p.index: p.name for p in info.params}
+        plugin = info.plugin_name or ""
+
+        rejected: dict[int, ParamWriteResult] = {}   # position -> failure
+        plain: list[tuple[int, float]] = []
+        for pos, (index, value) in enumerate(writes):
+            if not isinstance(value, Physical):
+                plain.append((index, value))
+                continue
+            try:
+                if index not in names:
+                    raise ValueError(f"param [{index}] could not be read")
+                plain.append((index, self._curves.to_norm(plugin, names[index], value)))
+            except ValueError as exc:
+                rejected[pos] = ParamWriteResult(index=index, ok=False, error=str(exc))
+
+        if plain:
+            batch = self._write_logged(plain, info.track, info.slot)
+            if settle:
+                batch = self._settled(batch, wanted)
+        else:
+            batch = ParamBatch(track=info.track, slot=info.slot, plugin_name=plugin, results=[])
+
+        done = iter(batch.results)
+        merged = [rejected[pos] if pos in rejected else next(done) for pos in range(len(writes))]
+        return replace(batch, results=merged)
+
+    def _settled(self, batch: ParamBatch, wanted: dict) -> ParamBatch:
+        """Re-read the written params once FL's display strings caught up."""
+        indices = sorted({r.index for r in batch.results if r.ok})
+        if not indices:
+            return batch
+        time.sleep(self._settle_s)
+        try:
+            info = self._client.get_params(indices, track=batch.track, slot=batch.slot)
+        except FLClientError:
+            return batch   # older script: keep the same-tick read-back
+        fresh = {p.index: p for p in info.params}
+        results = []
+        for r in batch.results:
+            p = fresh.get(r.index) if r.ok else None
+            if p is None:
+                results.append(r)
+                continue
+            r = replace(r, value=p.value, display=p.display)
+            miss = _off_target(wanted.get(r.index), p.display)
+            results.append(replace(r, ok=False, error=miss) if miss else r)
+        return replace(batch, results=results)
+
+    def _write_logged(self, writes, track, slot) -> ParamBatch:
         batch = self._client.set_params(writes, track=track, slot=slot)
         items = [
             {"index": r.index, "before": r.before, "after": r.value}

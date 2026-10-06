@@ -77,6 +77,10 @@ class FakePlugins:
         }
         # Add the Spreader to track 0 so (0, 9, 0) is valid.
         self._chains.setdefault(0, {})[9] = ("FakeSpreader", 1)
+        # Names for params tests care about; the rest read "Param N".
+        self._param_names: dict[tuple[int, int, int], str] = {}
+        # Optional display override: (track, slot, param_index) -> fn(value) -> str
+        self._displays: dict = {}
         # Param state: (track, slot, param_index) → value
         self._param_state: dict[tuple[int, int, int], float] = {
             (0, 9, 0): 0.0,
@@ -88,6 +92,9 @@ class FakePlugins:
     def getParamCount(self, track, slot):
         return self._chains.get(track, {}).get(slot, ("", 0))[1]
 
+    def getParamName(self, paramIndex, track, slot):
+        return self._param_names.get((track, slot, paramIndex), "Param %d" % paramIndex)
+
     # ---- param read / write ----
     def setParamValue(self, value, paramIndex, track, slot):
         """Locked FL 2025 signature: (value, paramIndex, track, slot)."""
@@ -98,6 +105,9 @@ class FakePlugins:
 
     def getParamValueString(self, paramIndex, track, slot):
         v = self._param_state.get((track, slot, paramIndex), 0.0)
+        fn = self._displays.get((track, slot, paramIndex))
+        if fn is not None:
+            return fn(v)
         # Seeded discrete plugin at (0, 9, 0) — split at 0.5.
         if (track, slot, paramIndex) == (0, 9, 0):
             return "HARD" if v < 0.5 else "SOFT"
