@@ -5,7 +5,7 @@ Bug reports should include your FL Studio version, the `[FLTune]` line from
 
 ## Set up
 
-Follow the [setup guide](bridge/fl/INSTALL.md), then install the test packages
+Follow the [setup guide](docs/setup.md), then install the test packages
 and run the tests from `bridge`:
 
 ```powershell

@@ -1,0 +1,72 @@
+<div align="center">
+
+<img src="../assets/logo.png" alt="FL Tune Support" width="140">
+
+# FL Tune Support
+
+**Un servidor MCP para FL Studio. Deja que Claude y otras IA mezclen contigo.**
+
+Pide lo que quieras con tus palabras. La IA lee el mezclador, hace el cambio en FL Studio, comprueba que funcionó y puede deshacerlo.
+
+[![GitHub stars](https://img.shields.io/github/stars/Noirmiles/fl-tune-support?style=flat-square&logo=github)](https://github.com/Noirmiles/fl-tune-support)
+[![MIT](https://img.shields.io/github/license/Noirmiles/fl-tune-support?style=flat-square&color=f4c430)](../../LICENSE)
+![Windows 11](../assets/windows.svg)
+
+<sub>[English](../../README.md) · **Español** · [Português (Brasil)](README_pt-BR.md) · [Français](README_fr.md) · [Deutsch](README_de.md) · [日本語](README_ja.md) · [简体中文](README_zh.md)</sub>
+
+<a href="../setup.md"><img alt="Empezar" src="https://img.shields.io/badge/Empezar-ff9d3c?style=for-the-badge" height="40"></a>
+
+</div>
+
+<sub>Traducción hecha con IA. La versión en inglés es la oficial. ¿Ves un error? Envía una corrección.</sub>
+
+## Qué hace FL Studio MCP
+
+MCP es la forma estándar en que las aplicaciones de IA usan otros programas. Este servidor las conecta al mezclador de FL Studio, con valores exactos y sin clics.
+
+- Lee volumen, paneo, mute, solo, plugins, envíos y ajustes de plugins
+- Cambia esos valores y los vuelve a leer para confirmarlos
+- Mide sonoridad, equilibrio de frecuencias, transitorios y amplitud estéreo
+- Deshace sus propios cambios
+- Busca en las notas de mezcla incluidas (en inglés)
+
+## Software necesario
+
+- Windows (probado en Windows 11)
+- [FL Studio](https://www.image-line.com/fl-studio-download/) (probado en 2026 y 21.2.3)
+- [Python](https://www.python.org/downloads/latest/python3.13/) 3.11, 3.12 o 3.13. Activa **Add python.exe to PATH** al instalarlo
+- [loopMIDI](https://www.tobias-erichsen.de/software/loopmidi.html) (gratis)
+- Una aplicación de IA compatible con servidores MCP locales, como [Claude Code](https://code.claude.com/docs/en/setup)
+
+## Primeros pasos
+
+La [guía paso a paso](../setup.md) (en inglés) tiene imágenes. En resumen:
+
+1. Instala el software anterior y abre FL Studio una vez.
+2. En loopMIDI, escribe `FLTune-Midi` y pulsa **+**. Deja loopMIDI abierto.
+3. [Descarga el proyecto](https://github.com/Noirmiles/fl-tune-support/archive/refs/heads/main.zip), descomprímelo en una carpeta permanente, abre PowerShell en su carpeta `bridge` y ejecuta:
+
+   ```powershell
+   powershell -ExecutionPolicy Bypass -File .\install.ps1
+   ```
+
+4. Reinicia FL Studio, abre **Options > MIDI settings**, selecciona la entrada `FLTune-Midi`, activa **Enable** y elige **FLTune Support** en **Controller type**. FL Studio 21 necesita [un paso más](../setup.md#extra-step-for-fl-studio-21).
+5. Conecta tu IA. Para Claude Code, ejecuta esto en la misma carpeta `bridge`:
+
+   ```powershell
+   claude mcp add --scope user fltune -- "$PWD\.venv\Scripts\fltune-mcp.exe"
+   ```
+
+Después pregunta: *"¿Está conectado FL Studio?"*
+
+**Guarda tu proyecto antes de dejar que una IA lo cambie.**
+
+## Límites
+
+- No puede escribir melodías, cargar plugins ni grabar.
+- Los Hz y dB funcionan con Fruity Parametric EQ 2. Los demás plugins usan valores de 0 a 1.
+- En FL Studio 21 los envíos se pueden activar y desactivar, pero no ajustar su nivel.
+- Solo se ha probado con Claude Code. ChatGPT en el navegador aún no puede conectarse.
+- El análisis graba todo lo que suena en la salida predeterminada de Windows durante 4 a 16 segundos, lo mide en tu PC y borra la grabación.
+
+[Aviso legal](../../DISCLAIMER.md) (en inglés) · [Licencia MIT](../../LICENSE). Proyecto independiente, sin relación con Image-Line.

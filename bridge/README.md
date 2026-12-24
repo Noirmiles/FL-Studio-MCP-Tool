@@ -6,30 +6,22 @@ use it from Claude or another MCP client.
 
 ## Setup
 
-Follow the [setup guide](fl/INSTALL.md) first.
+Follow the [setup guide](../docs/setup.md). It covers Claude Code, Claude
+Desktop and other MCP clients. The client has to run on the same PC as FL Studio.
 
-## Use it from Claude (MCP server)
+## Tools
 
-**Claude Code:** run this from the `bridge` folder:
-
-```powershell
-claude mcp add --scope user fltune -- "$PWD\.venv\Scripts\fltune-mcp.exe"
-```
-
-**Claude Desktop and other MCP clients:** add this to the client's MCP settings,
-with your own path to the `bridge` folder:
-
-```json
-{
-  "mcpServers": {
-    "fltune": {
-      "command": "C:\\path\\to\\bridge\\.venv\\Scripts\\fltune-mcp.exe"
-    }
-  }
-}
-```
-
-The client has to run on the same PC as FL Studio.
+| Tool | What it does |
+|---|---|
+| `fl_status` | Checks the connection and says how to fix it |
+| `get_mixer`, `get_track` | Reads tempo, volume, pan, mute, solo, plugins and sends |
+| `get_plugin_params` | Reads a plugin's settings |
+| `set_plugin_params` | Changes plugin settings, in Hz or dB where the plugin has been calibrated |
+| `set_track`, `set_send` | Changes volume, pan, mute, solo and routing |
+| `transport` | Plays or stops |
+| `analyze_audio` | Measures loudness, frequency balance, transients and stereo width |
+| `recent_changes`, `undo_last` | Lists and undoes its changes |
+| `search_mix_notes` | Searches the bundled mixing notes |
 
 Things to know:
 

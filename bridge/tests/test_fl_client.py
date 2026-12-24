@@ -513,7 +513,7 @@ class _FakeMidoPorts:
 
 
 def test_find_wake_port_is_case_insensitive(tmp_path):
-    # INSTALL.md tells users to name the loopMIDI port "FLTune-MIDI"; the
+    # Older setup docs told users to name the loopMIDI port "FLTune-MIDI"; the
     # default prefix is "FLTune-Midi". Both must resolve.
     client = _client(tmp_path)
     mido = _FakeMidoPorts(["Microsoft GS Wavetable Synth 0", "FLTune-MIDI 1"])

@@ -1,38 +1,91 @@
+<div align="center">
+
+<img src="docs/assets/logo.png" alt="FL Tune Support logo: three mixer faders joined by an EQ curve" width="160">
+
 # FL Tune Support
 
-Lets Claude and other AI tools read, adjust and measure your FL Studio mix.
+**An FL Studio MCP server. Let Claude and other AI tools mix with you.**
 
-Ask for something like *"cut some 250 Hz on the vocal and turn the reverb send
-down a little"*. The AI reads the mixer, makes the change in FL Studio, reads it
-back to confirm, and can undo it.
+Ask in plain words. The AI reads your mixer, makes the change in FL Studio,<br />
+checks that it worked, and can undo it.
 
-It is an [MCP](https://modelcontextprotocol.io) server: a link that any AI tool
-running on your PC can use to control the mixer exactly, without moving the
-mouse. An AI that can also control the desktop can click through the few things
-FL Studio doesn't let scripts do.
+[![GitHub stars](https://img.shields.io/github/stars/Noirmiles/fl-tune-support?style=flat-square&logo=github)](https://github.com/Noirmiles/fl-tune-support)
+[![MIT license](https://img.shields.io/github/license/Noirmiles/fl-tune-support?style=flat-square&color=f4c430)](LICENSE)
+[![Tests](https://img.shields.io/github/actions/workflow/status/Noirmiles/fl-tune-support/ci.yml?branch=main&style=flat-square&label=tests)](https://github.com/Noirmiles/fl-tune-support/actions/workflows/ci.yml)
+[![Works on Windows 11](docs/assets/windows.svg)](#required-software)
 
-## What the AI can do
+<sub>**English** · [Español](docs/readme/README_es.md) · [Português (Brasil)](docs/readme/README_pt-BR.md) · [Français](docs/readme/README_fr.md) · [Deutsch](docs/readme/README_de.md) · [日本語](docs/readme/README_ja.md) · [简体中文](docs/readme/README_zh.md)</sub>
 
-| Tool | What it does |
+<a href="docs/setup.md"><img alt="Get started" src="https://img.shields.io/badge/Get%20started-ff9d3c?style=for-the-badge" height="40"></a> <a href="https://github.com/Noirmiles/fl-tune-support/archive/refs/heads/main.zip"><img alt="Download ZIP" src="https://img.shields.io/badge/Download%20ZIP-1b2330?style=for-the-badge" height="40"></a>
+
+<img src="docs/assets/hero.png" alt="You ask whether FL Studio is connected and where the EQ bands on track 1 are set. Claude answers that it is connected and lists seven bands from 63 Hz to 6,324 Hz, all at 0 dB. Next to it, the EQ in FL Studio shows the same bands." width="1000" />
+
+<sub>A real answer from Claude Code, next to the EQ it was reading in FL Studio 2026.</sub>
+
+</div>
+
+## What FL Studio MCP does
+
+[MCP](https://modelcontextprotocol.io/docs/getting-started/intro) is the
+standard way for AI apps to use other programs. This one connects them to your
+FL Studio mixer, with exact values and no mouse clicks.
+
+| You can ask | What happens |
 |---|---|
-| `fl_status` | Checks the connection and says how to fix it |
-| `get_mixer`, `get_track` | Reads tempo, volume, pan, mute, solo, plugins and sends |
-| `get_plugin_params` | Reads a plugin's settings |
-| `set_plugin_params` | Changes plugin settings, in Hz or dB where the plugin has been calibrated |
-| `set_track`, `set_send` | Changes volume, pan, mute, solo and routing |
-| `transport` | Plays or stops |
-| `analyze_audio` | Measures loudness, frequency balance, transients and stereo width |
-| `recent_changes`, `undo_last` | Lists and undoes its changes |
-| `search_mix_notes` | Searches the bundled mixing notes |
+| *"What's on my vocal track?"* | Reads volume, pan, mute, solo, plugins, sends and plugin settings |
+| *"Cut 3 dB at 250 Hz"* | Changes the plugin, then reads the value back |
+| *"Turn the vocal down a little and mute the pads"* | Changes volume, pan, mute, solo and sends |
+| *"Is my mix too bass-heavy?"* | Measures loudness, frequency balance, transients and stereo width |
+| *"Undo that"* | Puts the old values back |
+| *"How do people usually EQ an 808?"* | Searches the bundled mixing notes |
+
+It can't write melodies, load plugins or record.
+
+## Required software
+
+| You need | Where to get it | Notes |
+|---|---|---|
+| Windows | | Tested on Windows 11 |
+| FL Studio | [image-line.com](https://www.image-line.com/fl-studio-download/) | Tested in 2026 and 21.2.3 |
+| Python 3.11, 3.12 or 3.13 | [python.org](https://www.python.org/downloads/latest/python3.13/) | Turn on **Add python.exe to PATH** in the installer |
+| loopMIDI | [tobias-erichsen.de](https://www.tobias-erichsen.de/software/loopmidi.html) | Free. Links the server to FL Studio |
+| An AI app that runs local MCP servers | [Claude Code](https://code.claude.com/docs/en/setup) or [Claude Desktop](https://claude.com/download) | See [which AI apps work](#which-ai-apps-work) |
 
 ## Get started
 
-You need Windows, FL Studio, Python 3.11 or newer, and the free loopMIDI.
+New to this? The **[step-by-step guide](docs/setup.md)** has pictures and
+assumes nothing. The short version:
 
-1. Follow the [setup guide](bridge/fl/INSTALL.md).
-2. [Connect Claude or another MCP client](bridge/README.md#use-it-from-claude-mcp-server).
+1. **Install** the software above, and open FL Studio once.
+2. **Create a port.** In loopMIDI, type `FLTune-Midi` and click **+**. Leave
+   loopMIDI running.
+3. **Install the server.** [Download this project](https://github.com/Noirmiles/fl-tune-support/archive/refs/heads/main.zip),
+   unzip it somewhere permanent, open PowerShell in its `bridge` folder and run:
 
-## Tested versions
+   ```powershell
+   powershell -ExecutionPolicy Bypass -File .\install.ps1
+   ```
+
+4. **Set up FL Studio.** Restart it, open **Options > MIDI settings**, select
+   the `FLTune-Midi` input, turn on **Enable** and set **Controller type** to
+   **FLTune Support**. FL Studio 21 needs
+   [one extra step](docs/setup.md#extra-step-for-fl-studio-21).
+5. **Connect your AI.** For Claude Code, run this in the same `bridge` folder:
+
+   ```powershell
+   claude mcp add --scope user fltune -- "$PWD\.venv\Scripts\fltune-mcp.exe"
+   ```
+
+   For Claude Desktop, follow [this step](docs/setup.md#claude-desktop).
+
+Then ask: *"Is FL Studio connected?"*
+
+> [!TIP]
+> Save your project before letting an AI change it.
+
+<img src="docs/assets/setup-fl-midi.png" alt="FL Studio's MIDI settings: 1, the FLTune-Midi input. 2, the Enable switch. 3, Controller type set to FLTune Support." width="480" />
+
+## Compatibility
 
 | FL Studio | Works | Limits |
 |---|---|---|
@@ -40,37 +93,47 @@ You need Windows, FL Studio, Python 3.11 or newer, and the free loopMIDI.
 | 21.2.3 | Yes | Sends can be switched on and off, but their level can't be set |
 
 Other builds with MIDI settings and MIDI scripting should work, but haven't been
-tested.
+tested. macOS and Linux aren't supported.
 
-## Limits
+### Which AI apps work
 
-- The AI tool has to support local MCP servers and run on the same PC. Nothing
-  here is specific to one AI, but so far it has only been tested with the MCP
-  Python SDK's client. Web tools such as ChatGPT in a browser can't connect yet.
-- It can't load plugins or record.
-- Real units (Hz, dB) work for Fruity Parametric EQ 2. Other plugins use values
-  from 0 to 1 until someone [calibrates them](CONTRIBUTING.md#calibrate-a-plugin).
-- The AI can't hear your mix. It only gets measurements, so trust your ears.
-- Play and stop can't be undone. Undo history ends when the server stops.
+The app has to support local MCP servers and run on the same PC as FL Studio.
 
-Save your project before letting an AI change it.
+| AI app | Status |
+|---|---|
+| Claude Code | Tested |
+| Claude Desktop and other apps with local MCP servers | Should work, not tested yet |
+| ChatGPT and other AI in a browser | Can't connect yet |
 
-## Privacy
+## Good to know
 
-- `analyze_audio` records **everything playing on your default Windows output**
-  for 4 to 16 seconds, not only FL Studio. It measures the recording on your PC
-  and then deletes it.
-- Mixer settings and measurements go to the AI you connect, and nowhere else.
+- **Hz and dB** work for Fruity Parametric EQ 2. Other plugins use values from 0
+  to 1 until someone [calibrates them](CONTRIBUTING.md#calibrate-a-plugin).
+- **The AI can't hear your mix.** It only gets measurements, so trust your ears.
+- **Undo** covers everything except play and stop, until the server stops.
+- **Recording:** the audio analysis records everything playing on your default
+  Windows output for 4 to 16 seconds, measures it on your PC and deletes it.
+- **Privacy:** this project only sends mixer settings and measurements to the AI
+  app you connect.
+
+## Documentation
+
+- [Setup guide](docs/setup.md): step by step, with pictures and troubleshooting
+- [Server reference](bridge/README.md): all 12 tools and the settings
+- [Changelog](CHANGELOG.md)
 
 ## Contributing
 
-See [CONTRIBUTING.md](CONTRIBUTING.md). Report security problems as described in
+Bug reports, plugin calibrations and better translations are welcome. See
+[CONTRIBUTING.md](CONTRIBUTING.md). Report security problems as described in
 [SECURITY.md](SECURITY.md).
+
+## Disclaimer
+
+Not affiliated with or endorsed by Image-Line, Anthropic, OpenAI or Microsoft.
+You use it at your own risk. Read the full [disclaimer](DISCLAIMER.md).
 
 ## License
 
 [MIT](LICENSE). The undo layer is modelled on
 [flstudio-mcp](https://github.com/rosasynthesiz/flstudio-mcp), also MIT.
-
-Not affiliated with or endorsed by Image-Line, or by any engineer, artist or
-plugin maker named here. FL Studio is a trademark of Image-Line.

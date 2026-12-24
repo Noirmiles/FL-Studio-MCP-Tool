@@ -1,0 +1,72 @@
+<div align="center">
+
+<img src="../assets/logo.png" alt="FL Tune Support" width="140">
+
+# FL Tune Support
+
+**FL Studio 的 MCP 服务器，让 Claude 和其他 AI 工具与你一起混音。**
+
+用平常的话提出要求即可。AI 会读取混音台，在 FL Studio 中修改，检查结果，并且可以撤销。
+
+[![GitHub stars](https://img.shields.io/github/stars/Noirmiles/fl-tune-support?style=flat-square&logo=github)](https://github.com/Noirmiles/fl-tune-support)
+[![MIT](https://img.shields.io/github/license/Noirmiles/fl-tune-support?style=flat-square&color=f4c430)](../../LICENSE)
+![Windows 11](../assets/windows.svg)
+
+<sub>[English](../../README.md) · [Español](README_es.md) · [Português (Brasil)](README_pt-BR.md) · [Français](README_fr.md) · [Deutsch](README_de.md) · [日本語](README_ja.md) · **简体中文**</sub>
+
+<a href="../setup.md"><img alt="开始使用" src="https://img.shields.io/badge/%E5%BC%80%E5%A7%8B%E4%BD%BF%E7%94%A8-ff9d3c?style=for-the-badge" height="40"></a>
+
+</div>
+
+<sub>本页由 AI 翻译，以英文版为准。发现错误？欢迎提交修改。</sub>
+
+## FL Studio MCP 能做什么
+
+MCP 是 AI 应用使用其他程序的标准方式。本服务器把 AI 应用连接到 FL Studio 混音台，数值精确，无需点击鼠标。
+
+- 读取音量、声像、静音、独奏、插件、发送和插件参数
+- 修改这些数值，并重新读取以确认
+- 测量响度、频率平衡、瞬态和立体声宽度
+- 撤销它自己做的修改
+- 搜索自带的混音笔记（英文）
+
+## 所需软件
+
+- Windows（已在 Windows 11 上测试）
+- [FL Studio](https://www.image-line.com/fl-studio-download/) （已在 2026 和 21.2.3 上测试）
+- [Python](https://www.python.org/downloads/latest/python3.13/) 3.11、3.12 或 3.13。安装时请勾选 **Add python.exe to PATH**
+- [loopMIDI](https://www.tobias-erichsen.de/software/loopmidi.html) （免费）
+- 支持本地 MCP 服务器的 AI 应用，例如 [Claude Code](https://code.claude.com/docs/en/setup)
+
+## 快速开始
+
+[分步指南](../setup.md)（英文）配有图片。简要步骤：
+
+1. 安装上述软件，并打开一次 FL Studio。
+2. 在 loopMIDI 中输入 `FLTune-Midi`，点击 **+**。让 loopMIDI 保持运行。
+3. [下载本项目](https://github.com/Noirmiles/fl-tune-support/archive/refs/heads/main.zip)，解压到固定位置，在其中的 `bridge` 文件夹打开 PowerShell 并运行：
+
+   ```powershell
+   powershell -ExecutionPolicy Bypass -File .\install.ps1
+   ```
+
+4. 重启 FL Studio，打开 **Options > MIDI settings**，选择输入 `FLTune-Midi`，打开 **Enable**，并将 **Controller type** 设为 **FLTune Support**。FL Studio 21 还需要[一个额外步骤](../setup.md#extra-step-for-fl-studio-21)。
+5. 连接你的 AI。如果使用 Claude Code，在同一个 `bridge` 文件夹中运行：
+
+   ```powershell
+   claude mcp add --scope user fltune -- "$PWD\.venv\Scripts\fltune-mcp.exe"
+   ```
+
+然后问它：*“FL Studio 连接上了吗？”*
+
+**让 AI 修改之前，请先保存工程。**
+
+## 限制
+
+- 不能写旋律、加载插件或录音。
+- Hz 和 dB 单位适用于 Fruity Parametric EQ 2。其他插件使用 0 到 1 的数值。
+- 在 FL Studio 21 中可以开关发送，但不能设置发送电平。
+- 目前只在 Claude Code 中测试过。浏览器中的 ChatGPT 还无法连接。
+- 音频分析会录制 Windows 默认输出中播放的所有声音，时长 4 到 16 秒，在你的电脑上测量后删除录音。
+
+[免责声明](../../DISCLAIMER.md)（英文） · [MIT 许可证](../../LICENSE)。本项目为独立项目，与 Image-Line 无关。

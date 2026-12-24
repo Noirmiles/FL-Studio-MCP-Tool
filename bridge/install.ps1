@@ -43,4 +43,4 @@ Write-Host "  1. Create a loopMIDI port named FLTune-Midi and leave loopMIDI run
 Write-Host "  2. Restart FL Studio, then open Options > MIDI settings."
 Write-Host "  3. Enable the FLTune-Midi input and set its Controller type to 'FLTune Support'."
 Write-Host "  4. View > Script output should show an [FLTune] line with 'bridge ready'."
-Write-Host "Full instructions: $(Join-Path $PSScriptRoot 'fl\INSTALL.md')"
+Write-Host "Full instructions: $(Join-Path (Split-Path $PSScriptRoot) 'docs\setup.md')"

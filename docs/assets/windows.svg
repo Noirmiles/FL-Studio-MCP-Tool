@@ -1,0 +1,5 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="106" height="20" role="img" aria-label="Works on Windows">
+  <rect width="106" height="20" rx="3" fill="#0067c0"/>
+  <g fill="#fff"><path d="M8 4h5.5v5.5H8zM14.5 4H20v5.5h-5.5zM8 10.500h5.500V16H8zM14.500 10.500H20V16h-5.500z"/>
+  <text x="27" y="14" font-family="Verdana,Geneva,DejaVu Sans,sans-serif" font-size="11" textLength="71" lengthAdjust="spacingAndGlyphs">Windows 11</text></g>
+</svg>

@@ -727,7 +727,7 @@ class FLClient:
         except Exception:  # noqa: BLE001
             return None
         # Case-insensitive: loopMIDI keeps whatever case the user typed
-        # ("FLTune-MIDI" per INSTALL.md vs our "FLTune-Midi" default), and
+        # ("FLTune-MIDI" per older setup docs vs our "FLTune-Midi" default), and
         # a mismatch would silently cost the full timeout on every request.
         prefix = self._wake_port_prefix.casefold()
         for name in outputs:
