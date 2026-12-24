@@ -1,5 +1,9 @@
 """Fake FL Studio MIDI Scripting modules for testing dispatch logic.
 
+Names, ranges and toggle behaviour follow Image-Line's published API stubs
+(https://il-group.github.io/FL-Studio-API-Stubs/). Check there before adding
+a function: a fake FL doesn't have hides a script that can't work.
+
 We can't import the real `mixer` / `plugins` / `general` / `transport`
 modules outside FL Studio, so tests inject these fakes into sys.modules
 before importing device_fltune.
@@ -12,7 +16,7 @@ class FakeMixer:
         self._focused = 3
         self._track_names = {0: "Master", 1: "Kick", 2: "Bass", 3: "Vocals"}
         self._track_volume = {i: 0.78 for i in range(126)}
-        self._track_pan = {i: 0.5 for i in range(126)}
+        self._track_pan = {i: 0.0 for i in range(126)}  # -1.0 left .. 1.0 right
         self._muted: set[int] = set()
         self._soloed: set[int] = set()
         self._routes: dict[tuple[int, int], float] = {(3, 0): 1.0, (1, 0): 1.0, (2, 0): 1.0}
@@ -23,8 +27,14 @@ class FakeMixer:
     def trackNumber(self): return self._focused
     def getTrackName(self, idx): return self._track_names.get(idx, f"Track {idx}")
     def getTrackVolume(self, idx): return self._track_volume.get(idx, 0.78)
-    def getTrackPan(self, idx): return self._track_pan.get(idx, 0.5)
-    def isTrackMuted(self, idx): return idx in self._muted
+    def getTrackPan(self, idx): return self._track_pan.get(idx, 0.0)
+    mute_lag = 0        # reads that still say "not muted" after muting (FL 21 does this)
+
+    def isTrackMuted(self, idx):
+        if idx in self._muted and self._mute_reads_left > 0:
+            self._mute_reads_left -= 1
+            return False
+        return idx in self._muted
     def isTrackSolo(self, idx): return idx in self._soloed
     def getRouteSendActive(self, src, dst): return 1 if (src, dst) in self._routes else 0
 
@@ -33,14 +43,23 @@ class FakeMixer:
         self._track_volume[track] = float(value)
 
     def setTrackPan(self, track, value):
+        assert -1.0 <= value <= 1.0, value
         self._track_pan[track] = float(value)
 
-    def muteTrack(self, track):
-        """Toggles mute, matching real FL API."""
-        if track in self._muted:
-            self._muted.discard(track)
-        else:
+    def getCurrentTempo(self, asInt=False):
+        return 140000.0   # FL 2026 (API 45) answers in thousandths of a BPM
+
+    _mute_reads_left = 0
+
+    def muteTrack(self, track, value=-1):
+        """1 mutes, 0 unmutes, -1 toggles, matching real FL API."""
+        if value == -1:
+            value = track not in self._muted
+        if value:
             self._muted.add(track)
+            self._mute_reads_left = self.mute_lag
+        else:
+            self._muted.discard(track)
 
     def soloTrack(self, track):
         """Toggles solo, matching real FL API."""
@@ -49,19 +68,27 @@ class FakeMixer:
         else:
             self._soloed.add(track)
 
-    def setRouteToTrack(self, src, dst, value):
-        """value=1 creates the route, value=0 removes it."""
+    def setRouteTo(self, src, dst, value, updateUI=False):
+        """value=True creates the route at FL's default level."""
         if value:
-            self._routes[(src, dst)] = 1.0
+            self._routes.setdefault((src, dst), 1.0)
+            self._route_send_levels.setdefault((src, dst), 0.8)
         else:
             self._routes.pop((src, dst), None)
             self._route_send_levels.pop((src, dst), None)
 
-    def setRouteSendLevel(self, src, dst, value):
-        self._route_send_levels[(src, dst)] = float(value)
+    def afterRoutingChanged(self):
+        pass
 
-    def getRouteSendLevel(self, src, dst):
-        return self._route_send_levels.get((src, dst), 0.0)
+    def setRouteToLevel(self, src, dst, level):
+        if (src, dst) not in self._routes:
+            raise RuntimeError("no such route")
+        self._route_send_levels[(src, dst)] = float(level)
+
+    def getRouteToLevel(self, src, dst):
+        if (src, dst) not in self._routes:
+            raise RuntimeError("no such route")
+        return self._route_send_levels.get((src, dst), 0.8)
 
 
 class FakePlugins:
@@ -115,7 +142,7 @@ class FakePlugins:
 
 
 class FakeGeneral:
-    def getTempo(self): return 140.0
+    def getVersion(self): return 40
 
 
 class FakeTransport:
@@ -126,11 +153,24 @@ class FakeTransport:
     def isRecording(self): return 1 if self._recording else 0
 
     # --- Transport write APIs (Phase 3, Task 5) -------------------------
-    def start(self): self._playing = True
+    def start(self):
+        """Toggles play/pause, matching real FL API."""
+        self._playing = not self._playing
     def stop(self): self._playing = False
     def record(self):
         """Toggles record-arm, matching real FL API."""
         self._recording = not self._recording
+
+
+class FakeDevice:
+    """The MIDI output linked to the script's input."""
+    def __init__(self):
+        self.assigned = True
+        self.sent = []
+        self.on_send = self.sent.append
+
+    def isAssigned(self): return 1 if self.assigned else 0
+    def midiOutSysex(self, message): self.on_send(bytes(message))
 
 
 def install_fakes():
@@ -140,6 +180,7 @@ def install_fakes():
     sys.modules["plugins"] = FakePlugins()
     sys.modules["general"] = FakeGeneral()
     sys.modules["transport"] = FakeTransport()
+    sys.modules["device"] = FakeDevice()
     # device_fltune.py also imports 'ui' at the top
     class _UI: pass
     sys.modules["ui"] = _UI()
@@ -147,5 +188,5 @@ def install_fakes():
 
 def uninstall_fakes():
     import sys
-    for name in ("mixer", "plugins", "general", "transport", "ui"):
+    for name in ("mixer", "plugins", "general", "transport", "ui", "device"):
         sys.modules.pop(name, None)

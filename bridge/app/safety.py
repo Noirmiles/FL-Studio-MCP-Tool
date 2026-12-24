@@ -335,7 +335,8 @@ class SafetyLayer:
     def route_track(self, src: int, dst: int, on: bool) -> None:
         echo = self._client.route_track(src, dst, on)
         self._record(
-            "route_track", {"src": src, "dst": dst}, float(bool(on)), echo,
+            "route_track", {"src": src, "dst": dst, "level": echo.level_before},
+            float(bool(on)), echo,
             f"route {src} → {dst}",
         )
 
@@ -400,6 +401,8 @@ class SafetyLayer:
             self._client.solo_track(entry["track"], bool(before))
         elif op == "route_track":
             self._client.route_track(entry["src"], entry["dst"], bool(before))
+            if before and entry.get("level") is not None:
+                self._client.set_route_send_level(entry["src"], entry["dst"], entry["level"])
         elif op == "set_route_send_level":
             self._client.set_route_send_level(entry["src"], entry["dst"], before)
         else:

@@ -49,7 +49,7 @@ def test_dispatch_get_routing(fl):
     resp = fl._dispatch({"op": "get_routing", "track": 3})
     assert resp["status"] == "ok"
     assert resp["track"] == 3
-    assert {"src": 3, "dst": 0, "level": 1.0} in resp["sends"]
+    assert {"src": 3, "dst": 0, "level": 0.8, "level_known": True} in resp["sends"]
 
 
 def test_dispatch_get_tempo(fl):
@@ -71,7 +71,7 @@ def test_dispatch_get_mixer_state(fl):
     by_slot = {s["slot"]: s for s in resp["master_chain"]}
     assert by_slot[0]["plugin_name"] == "Pro-L 2"
     assert by_slot[9]["plugin_name"] == "FakeSpreader"
-    assert {"src": 3, "dst": 0, "level": 1.0} in resp["routing"]
+    assert {"src": 3, "dst": 0, "level": 0.8, "level_known": True} in resp["routing"]
 
 
 def test_dispatch_get_selected_plugin_includes_track_name(fl):
@@ -157,7 +157,7 @@ def test_dispatch_set_track_pan(fl):
     assert resp["status"] == "ok"
     import sys
     mixer = sys.modules["mixer"]
-    assert mixer._track_pan[2] == 0.3
+    assert mixer._track_pan[2] == pytest.approx(-0.4)   # FL pans -1..1
 
 
 def test_dispatch_mute_track_toggle_logic(fl):
@@ -175,6 +175,15 @@ def test_dispatch_mute_track_toggle_logic(fl):
     fl._dispatch({"op": "mute_track", "track": 5, "on": 0})
     assert 5 not in mixer._muted
     # on=0 again should be a no-op
+    fl._dispatch({"op": "mute_track", "track": 5, "on": 0})
+    assert 5 not in mixer._muted
+
+
+def test_unmuting_right_after_muting_works_while_fl_still_reports_unmuted(fl):
+    import sys
+    mixer = sys.modules["mixer"]
+    mixer.mute_lag = 5
+    fl._dispatch({"op": "mute_track", "track": 5, "on": 1})
     fl._dispatch({"op": "mute_track", "track": 5, "on": 0})
     assert 5 not in mixer._muted
 
@@ -212,7 +221,7 @@ def test_dispatch_set_route_send_level(fl):
         "op": "set_route_send_level", "src": 1, "dst": 4, "value": 0.5,
     })
     assert resp["status"] == "ok"
-    assert mixer.getRouteSendLevel(1, 4) == 0.5
+    assert mixer.getRouteToLevel(1, 4) == 0.5
 
 
 def test_dispatch_transport_play_stop(fl):
@@ -334,3 +343,40 @@ def test_set_params_end_to_end_through_client(fl, tmp_path):
     assert results[0].before == 0.0
     assert results[0].ok and results[0].value == 0.9 and results[0].display == "SOFT"
     assert not results[1].ok and "0.0..1.0" in results[1].error
+
+
+# ---- match FL's real API ------------------------------------------------
+
+def test_centre_pan_reads_and_writes_as_half(fl):
+    mixer = sys.modules["mixer"]
+    assert fl._dispatch({"op": "get_all_tracks"})["tracks"][1]["pan"] == 0.5
+    resp = fl._dispatch({"op": "set_track_pan", "track": 1, "value": 0.0})
+    assert mixer._track_pan[1] == -1.0
+    assert (resp["before"], resp["after"]) == (0.5, 0.0)
+    fl._dispatch({"op": "set_track_pan", "track": 1, "value": 0.5})
+    assert mixer._track_pan[1] == 0.0
+
+
+def test_play_twice_keeps_playing(fl):
+    fl._dispatch({"op": "transport_play"})
+    fl._dispatch({"op": "transport_play"})
+    assert sys.modules["transport"]._playing is True
+
+
+def test_send_level_needs_a_route(fl):
+    resp = fl._dispatch({"op": "set_route_send_level", "src": 1, "dst": 4, "value": 0.5})
+    assert resp["status"] == "error"
+    assert "not routed" in resp["message"]
+
+
+def test_removing_a_route_reports_its_level(fl):
+    fl._dispatch({"op": "route_track", "src": 1, "dst": 4, "on": 1})
+    fl._dispatch({"op": "set_route_send_level", "src": 1, "dst": 4, "value": 0.3})
+    resp = fl._dispatch({"op": "route_track", "src": 1, "dst": 4, "on": 0})
+    assert resp["level_before"] == 0.3
+
+
+def test_get_info(fl):
+    assert fl._dispatch({"op": "get_info"}) == {
+        "status": "ok", "script_version": fl.SCRIPT_VERSION, "api_version": 40,
+        "send_levels": True}

@@ -24,6 +24,12 @@ Protocol:
   4. App polls for the response file; on JSON parse failure, retries
      (covers the partial-write race since we can't os.replace)
   5. App deletes both request and response files after reading
+
+FL Studio 21 embeds a cut-down Python 3.9: no standard library (json, os,
+re) and no file access at all. There, requests and replies travel as SysEx
+messages instead (format: see app/sysex_link.py), and replies need the
+FLTune-Midi output to have the same port number as the input. This file must therefore import nothing beyond FL's own
+modules without a fallback, and avoid syntax newer than 3.9.
 """
 # FL Studio MIDI Scripting API modules (resolved at runtime by FL):
 import mixer       # type: ignore
@@ -31,19 +37,193 @@ import plugins     # type: ignore
 import ui          # type: ignore
 import general     # type: ignore
 import transport   # type: ignore
+import device      # type: ignore
 
-import json
-import os
-import re
+import sys
 
-# Reconstruct the bridge directory from %USERPROFILE%. FL scripts run
-# as exec()'d strings, so __file__ is undefined.
-BRIDGE_DIR = os.path.join(
-    os.environ.get("USERPROFILE") or os.path.expanduser("~"),
-    "Documents", "Image-Line", "FL Studio", "Settings", "Hardware", "FLTune Support",
+try:
+    import os as _os        # FL 2024 and newer
+except ImportError:
+    _os = None              # FL 21: no file access; SysEx only
+
+try:
+    import json
+    _loads, _dumps = json.loads, json.dumps
+except ImportError:         # FL 21: replaced by the small versions below
+    json = None
+
+# Bump when an op changes, so the app can spot an outdated installed copy.
+SCRIPT_VERSION = 5
+
+# FL scripts run as exec()'d strings, so __file__ is undefined.
+BRIDGE_DIR = "" if _os is None else (
+    _os.environ.get("USERPROFILE", "")
+    + "\\Documents\\Image-Line\\FL Studio\\Settings\\Hardware\\FLTune Support"
 )
 
-_VALID_ID = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
+_ID_CHARS = frozenset("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_-")
+
+
+def _valid_id(value):
+    return isinstance(value, str) and 1 <= len(value) <= 64 and _ID_CHARS.issuperset(value)
+
+
+# --- JSON for FL 21 -----------------------------------------------------
+
+_ESCAPES = {'"': '"', "\\": "\\", "/": "/", "b": "\b", "f": "\f",
+            "n": "\n", "r": "\r", "t": "\t"}
+_LITERALS = (("true", True), ("false", False), ("null", None))
+
+
+def _mini_loads(text):
+    """Parse JSON. Raises ValueError on anything malformed."""
+    try:
+        value, pos = _parse_value(text, _skip_space(text, 0))
+    except (IndexError, RecursionError):
+        raise ValueError("malformed JSON")
+    if _skip_space(text, pos) != len(text):
+        raise ValueError("extra data after JSON")
+    return value
+
+
+def _skip_space(text, pos):
+    while pos < len(text) and text[pos] in " \t\r\n":
+        pos += 1
+    return pos
+
+
+def _parse_value(text, pos):
+    ch = text[pos]
+    if ch == '"':
+        return _parse_string(text, pos + 1)
+    if ch == "{":
+        out = {}
+        pos = _skip_space(text, pos + 1)
+        if text[pos] == "}":
+            return out, pos + 1
+        while True:
+            if text[pos] != '"':
+                raise ValueError("expected a key at %d" % pos)
+            key, pos = _parse_string(text, pos + 1)
+            pos = _skip_space(text, pos)
+            if text[pos] != ":":
+                raise ValueError("expected ':' at %d" % pos)
+            out[key], pos = _parse_value(text, _skip_space(text, pos + 1))
+            pos = _skip_space(text, pos)
+            if text[pos] == "}":
+                return out, pos + 1
+            if text[pos] != ",":
+                raise ValueError("expected ',' at %d" % pos)
+            pos = _skip_space(text, pos + 1)
+    if ch == "[":
+        items = []
+        pos = _skip_space(text, pos + 1)
+        if text[pos] == "]":
+            return items, pos + 1
+        while True:
+            item, pos = _parse_value(text, pos)
+            items.append(item)
+            pos = _skip_space(text, pos)
+            if text[pos] == "]":
+                return items, pos + 1
+            if text[pos] != ",":
+                raise ValueError("expected ',' at %d" % pos)
+            pos = _skip_space(text, pos + 1)
+    for word, literal in _LITERALS:
+        if text.startswith(word, pos):
+            return literal, pos + len(word)
+    end = pos
+    while end < len(text) and text[end] in "+-.0123456789eE":
+        end += 1
+    number = text[pos:end]
+    if any(c in ".eE" for c in number):
+        return float(number), end
+    return int(number), end     # int("") raises ValueError, as wanted
+
+
+def _parse_string(text, pos):
+    parts = []
+    while True:
+        ch = text[pos]
+        if ch == '"':
+            joined = "".join(parts)
+            # \\uD83D\\uDE00 arrives as two halves of one character.
+            if any("\ud800" <= c <= "\udfff" for c in joined):
+                joined = joined.encode("utf-16-le", "surrogatepass").decode("utf-16-le", "replace")
+            return joined, pos + 1
+        if ch != "\\":
+            parts.append(ch)
+            pos += 1
+            continue
+        esc = text[pos + 1]
+        if esc == "u":
+            digits = text[pos + 2:pos + 6]
+            if len(digits) != 4:
+                raise ValueError("bad \\u escape at %d" % pos)
+            parts.append(chr(int(digits, 16)))
+            pos += 6
+        elif esc in _ESCAPES:
+            parts.append(_ESCAPES[esc])
+            pos += 2
+        else:
+            raise ValueError("bad escape at %d" % pos)
+
+
+def _mini_dumps(value):
+    """Write JSON as plain ASCII. Raises TypeError on unsupported types."""
+    if value is None:
+        return "null"
+    if value is True:
+        return "true"
+    if value is False:
+        return "false"
+    if isinstance(value, str):
+        return _quote(value)
+    if isinstance(value, int):
+        return str(int(value))
+    if isinstance(value, float):
+        if value != value:
+            return "NaN"
+        if value in (float("inf"), float("-inf")):
+            return "Infinity" if value > 0 else "-Infinity"
+        return repr(float(value))
+    if isinstance(value, dict):
+        return "{" + ", ".join(
+            _quote(str(k)) + ": " + _mini_dumps(v) for k, v in value.items()) + "}"
+    if isinstance(value, (list, tuple)):
+        return "[" + ", ".join(_mini_dumps(v) for v in value) + "]"
+    raise TypeError("cannot write %s as JSON" % type(value).__name__)
+
+
+def _quote(text):
+    out = []
+    for ch in text:
+        code = ord(ch)
+        if ch in '"\\':
+            out.append("\\" + ch)
+        elif 32 <= code < 127:
+            out.append(ch)
+        elif code < 0x10000:
+            out.append("\\u%04x" % code)
+        else:
+            code -= 0x10000
+            out.append("\\u%04x\\u%04x" % (0xD800 + (code >> 10), 0xDC00 + (code & 0x3FF)))
+    return '"' + "".join(out) + '"'
+
+
+if json is None:
+    _loads, _dumps = _mini_loads, _mini_dumps
+
+
+def _read_text(path):
+    with open(path, "rb") as f:
+        return f.read().decode("utf-8")
+
+
+def _write_text(path, text):
+    with open(path, "wb") as f:
+        f.write(text.encode("utf-8"))
+
 _active = False
 
 # In-memory record of request IDs we've already processed. Bounded
@@ -58,6 +238,22 @@ def OnInit():
     global _active, _seen_ids
     _active = True
     _seen_ids = set()
+    if _os is None:
+        linked = "ready" if device.isAssigned() else (
+            "NOT ready: in MIDI settings, give the FLTune-Midi output the same "
+            "port number as the FLTune-Midi input")
+        print("[FLTune] MIDI message bridge %s" % linked)
+        return
+    # Prove the folder works now; otherwise the first sign of trouble is the
+    # app timing out. The file also shows which FL loaded the script.
+    try:
+        _os.listdir(BRIDGE_DIR)
+        info = _get_info({})
+        info["python"] = sys.version
+        _write_text(BRIDGE_DIR + "\\script_status.json", _dumps(info) + "\n")
+    except Exception as exc:  # noqa: BLE001
+        print("[FLTune] cannot use %s: %r (Python %s)" % (BRIDGE_DIR, exc, sys.version))
+        return
     print("[FLTune] MIDI-triggered file-IPC bridge ready in: %s" % BRIDGE_DIR)
 
 
@@ -71,9 +267,11 @@ def OnDeInit():
 def OnMidiMsg(event):
     """ANY incoming MIDI message wakes us. The app uses this as a
     'go check the bridge dir' signal."""
-    if not _active:
-        return
+    if not _active or event.status == 0xF0:
+        return      # leave SysEx for OnSysEx (FL 21.2.3 only calls that one)
     event.handled = True
+    if _os is None:
+        return
     try:
         _drain_pending_requests()
     except Exception as exc:  # noqa: BLE001
@@ -81,13 +279,65 @@ def OnMidiMsg(event):
 
 
 def OnSysEx(event):
-    """SysEx also wakes us — for apps that prefer SysEx pings."""
+    """A request, or one part of it, sent as a MIDI message."""
     if not _active:
         return
     try:
-        _drain_pending_requests()
+        if _receive_sysex(bytes(event.sysex)):
+            event.handled = True
     except Exception as exc:  # noqa: BLE001
-        print("[FLTune] drain error (sysex): %s" % exc)
+        print("[FLTune] sysex error: %s" % exc)
+
+
+# --- SysEx bridge (format: see app/sysex_link.py) -----------------------
+
+_SYSEX_HEADER = b"\xf0\x7dFT"
+_SYSEX_REQUEST, _SYSEX_REPLY = 1, 2
+_SYSEX_CHUNK = 480
+_MAX_PARTIAL = 8
+_partial = {}       # message id -> {index: bytes}
+
+
+def _receive_sysex(msg):
+    """Collect one message; answer once its request is complete. Returns
+    False for messages that aren't ours."""
+    if len(msg) < 18 or not msg.startswith(_SYSEX_HEADER) or msg[-1] != 0xF7:
+        return False
+    if msg[4] != _SYSEX_REQUEST:
+        return True         # our own reply, repeated back to us by loopMIDI
+    tag = msg[5:13]
+    index = msg[13] << 7 | msg[14]
+    total = msg[15] << 7 | msg[16]
+    if tag not in _partial:
+        if len(_partial) >= _MAX_PARTIAL:
+            _partial.clear()        # leftovers of requests that never completed
+        _partial[tag] = {}
+    parts = _partial[tag]
+    parts[index] = msg[17:-1]
+    if len(parts) < total:
+        return True
+    del _partial[tag]
+    try:
+        req = _loads(b"".join(parts[i] for i in range(total)).decode("ascii"))
+    except (KeyError, ValueError) as exc:
+        print("[FLTune] could not read MIDI request: %s" % exc)
+        return True
+    req_id = req.get("id") if isinstance(req, dict) else None
+    if not _valid_id(req_id):
+        print("[FLTune] rejected request with invalid id: %r" % req_id)
+        return True
+    # Say nothing and do nothing if the reply can't get back: the app must
+    # not see a timeout for a change that was in fact made.
+    if not device.isAssigned():
+        print("[FLTune] no MIDI output is linked, so requests are ignored")
+        return True
+    data = _answer(req, req_id).encode("ascii")
+    count = max(1, (len(data) + _SYSEX_CHUNK - 1) // _SYSEX_CHUNK)
+    for i in range(count):
+        head = bytes([_SYSEX_REPLY]) + tag + bytes([i >> 7, i & 127, count >> 7, count & 127])
+        part = data[i * _SYSEX_CHUNK:(i + 1) * _SYSEX_CHUNK]
+        device.midiOutSysex(_SYSEX_HEADER + head + part + b"\xf7")
+    return True
 
 
 def _drain_pending_requests():
@@ -101,7 +351,7 @@ def _drain_pending_requests():
         _seen_ids = set()
 
     try:
-        entries = os.listdir(BRIDGE_DIR)
+        entries = _os.listdir(BRIDGE_DIR)
     except OSError as exc:
         print("[FLTune] listdir failed: %s" % exc)
         return
@@ -113,8 +363,26 @@ def _drain_pending_requests():
         req_id_candidate = name[len("request."):-len(".json")]
         if req_id_candidate in _seen_ids:
             continue
-        req_path = os.path.join(BRIDGE_DIR, name)
+        req_path = BRIDGE_DIR + "\\" + name
         _process_one_request(req_path, name, req_id_candidate)
+
+
+def _answer(req, req_id):
+    """Run one request and return its response as JSON text."""
+    try:
+        resp = _dispatch(req)
+    except Exception as exc:  # noqa: BLE001
+        print("[FLTune] dispatch failed: %s" % exc)
+        resp = {"status": "error", "message": "internal error: %s" % exc}
+    resp["id"] = req_id
+
+    try:
+        return _dumps(resp)
+    except (TypeError, ValueError) as exc:
+        return _dumps({
+            "id": req_id, "status": "error",
+            "message": "response not serializable: %s" % exc,
+        })
 
 
 def _process_one_request(req_path, name, req_id_candidate):
@@ -127,15 +395,13 @@ def _process_one_request(req_path, name, req_id_candidate):
     _seen_ids.add(req_id_candidate)
 
     try:
-        with open(req_path, "r") as f:
-            payload = f.read()
-        req = json.loads(payload)
+        req = _loads(_read_text(req_path))
     except (OSError, ValueError) as exc:
         print("[FLTune] could not read %s: %s" % (name, exc))
         return
 
-    req_id = req.get("id")
-    if not isinstance(req_id, str) or not _VALID_ID.match(req_id):
+    req_id = req.get("id") if isinstance(req, dict) else None
+    if not _valid_id(req_id):
         print("[FLTune] rejected request with invalid id: %r" % req_id)
         return
     # Defensive: if the embedded id differs from the filename id, use
@@ -143,29 +409,14 @@ def _process_one_request(req_path, name, req_id_candidate):
     if req_id != req_id_candidate:
         _seen_ids.add(req_id)
 
-    try:
-        resp = _dispatch(req)
-    except Exception as exc:  # noqa: BLE001
-        print("[FLTune] dispatch failed: %s" % exc)
-        resp = {"status": "error", "message": "internal error: %s" % exc}
-    resp["id"] = req_id
-
-    try:
-        data = json.dumps(resp)
-    except (TypeError, ValueError) as exc:
-        data = json.dumps({
-            "id": req_id, "status": "error",
-            "message": "response not serializable: %s" % exc,
-        })
+    data = _answer(req, req_id)
 
     # Write the response directly. We can't os.replace, so the app
     # detects partial-write races by checking that the body parses as
     # JSON and ends with our terminator newline.
-    resp_path = os.path.join(BRIDGE_DIR, "response.%s.json" % req_id)
+    resp_path = BRIDGE_DIR + "\\response.%s.json" % req_id
     try:
-        with open(resp_path, "w") as f:
-            f.write(data)
-            f.write("\n")  # completion marker
+        _write_text(resp_path, data + "\n")  # newline = completion marker
     except OSError as exc:
         print("[FLTune] response write failed for %s: %s" % (req_id, exc))
 
@@ -203,6 +454,8 @@ def _resolve_track_slot(req):
 
 def _dispatch(req):
     op = req.get("op")
+    if op == "get_info":
+        return _get_info(req)
     if op == "get_selected_plugin":
         return _get_selected_plugin(req)
     if op == "set_param":
@@ -244,6 +497,31 @@ def _dispatch(req):
     if op == "select_track":
         return _select_track(req)
     return {"status": "error", "message": "unknown op: %r" % op}
+
+
+def _get_info(req):
+    try:
+        api = int(general.getVersion())
+    except Exception:  # noqa: BLE001
+        api = None
+    return {"status": "ok", "script_version": SCRIPT_VERSION, "api_version": api,
+            "send_levels": hasattr(mixer, "setRouteToLevel")}
+
+
+# FL's pan runs -1.0 (left) .. 1.0 (right). The bridge protocol uses
+# 0.0 .. 1.0 with 0.5 as centre, like every other value it carries.
+
+def _pan_from_fl(pan):
+    return (float(pan) + 1.0) / 2.0
+
+
+def _pan_to_fl(value):
+    return value * 2.0 - 1.0
+
+
+def _read_pan(track):
+    pan = _read(mixer.getTrackPan, track)
+    return None if pan is None else _pan_from_fl(pan)
 
 
 def _select_track(req):
@@ -525,7 +803,7 @@ def _get_all_tracks(req):
                 "idx": i,
                 "name": mixer.getTrackName(i),
                 "volume": float(mixer.getTrackVolume(i)),
-                "pan": float(mixer.getTrackPan(i)),
+                "pan": _pan_from_fl(mixer.getTrackPan(i)),
                 "muted": bool(mixer.isTrackMuted(i)),
                 "soloed": bool(mixer.isTrackSolo(i)),
             })
@@ -581,19 +859,20 @@ def _get_routing(req):
         except Exception:  # noqa: BLE001
             active = 0
         if active:
-            sends.append({"src": track, "dst": dst, "level": 1.0})
+            sends.append(_route_entry(track, dst))
     return {"status": "ok", "track": track, "sends": sends}
 
 
 def _get_tempo(req):
     try:
-        return {"status": "ok", "tempo": float(general.getTempo())}
+        tempo = float(mixer.getCurrentTempo())
+        # FL 2026 answers 130000.0 for 130 BPM, though the docs suggest plain
+        # BPM. FL's tempo tops out at 522, so anything bigger is scaled.
+        if tempo > 1000:
+            tempo /= 1000.0
+        return {"status": "ok", "tempo": tempo}
     except Exception as exc:  # noqa: BLE001
-        # Fallback: some FL builds expose tempo via mixer.
-        try:
-            return {"status": "ok", "tempo": float(mixer.getCurrentTempo())}
-        except Exception:  # noqa: BLE001
-            return {"status": "error", "message": "tempo unavailable: %s" % exc}
+        return {"status": "error", "message": "tempo unavailable: %s" % exc}
 
 
 def _get_mixer_state(req):
@@ -623,7 +902,7 @@ def _get_mixer_state(req):
             continue
         try:
             if mixer.getRouteSendActive(focused, dst):
-                routing.append({"src": focused, "dst": dst, "level": 1.0})
+                routing.append(_route_entry(focused, dst))
         except Exception:  # noqa: BLE001
             continue
 
@@ -732,11 +1011,19 @@ def _read(fn, *args):
 
 
 def _send_level(src, dst):
-    # The getter's name differs across FL API versions.
-    getter = getattr(mixer, "getRouteSendLevel", None) or getattr(mixer, "getRouteToLevel", None)
-    if getter is None:
-        return None
-    return _read(getter, src, dst)
+    """Level of an existing route, or None (no route, or FL API < 36)."""
+    getter = getattr(mixer, "getRouteToLevel", None)
+    return None if getter is None else _read(getter, src, dst)
+
+
+def _route_entry(src, dst):
+    """One active send. `level_known` is False when FL can't report it."""
+    level = _send_level(src, dst)
+    return {
+        "src": src, "dst": dst,
+        "level": 1.0 if level is None else level,
+        "level_known": level is not None,
+    }
 
 
 def _set_track_volume(req):
@@ -767,12 +1054,12 @@ def _set_track_pan(req):
         return {"status": "error", "message": "track must be >= 0"}
     if not (0.0 <= value <= 1.0):
         return {"status": "error", "message": "value must be 0.0..1.0"}
-    before = _read(mixer.getTrackPan, track)
+    before = _read_pan(track)
     try:
-        mixer.setTrackPan(track, value)
+        mixer.setTrackPan(track, _pan_to_fl(value))
     except Exception as exc:  # noqa: BLE001
         return {"status": "error", "message": "setTrackPan failed: %s" % exc}
-    return {"status": "ok", "before": before, "after": _read(mixer.getTrackPan, track)}
+    return {"status": "ok", "before": before, "after": _read_pan(track)}
 
 
 def _mute_track(req):
@@ -789,11 +1076,12 @@ def _mute_track(req):
         current = mixer.isTrackMuted(track)
     except Exception as exc:  # noqa: BLE001
         return {"status": "error", "message": "isTrackMuted failed: %s" % exc}
-    if bool(current) != bool(on):
-        try:
-            mixer.muteTrack(track)  # toggles
-        except Exception as exc:  # noqa: BLE001
-            return {"status": "error", "message": "muteTrack failed: %s" % exc}
+    # Set it outright rather than toggle: FL 21 still reports "not muted" for a
+    # few ms after muting, so a toggle based on that could go the wrong way.
+    try:
+        mixer.muteTrack(track, on)
+    except Exception as exc:  # noqa: BLE001
+        return {"status": "error", "message": "muteTrack failed: %s" % exc}
     return {
         "status": "ok", "before": 1.0 if current else 0.0,
         "after": _read(mixer.isTrackMuted, track),
@@ -837,13 +1125,17 @@ def _route_track(req):
     if on not in (0, 1):
         return {"status": "error", "message": "on must be 0 or 1"}
     before = _read(mixer.getRouteSendActive, src, dst)
+    # Removing a route drops its level, so report it for undo.
+    level_before = _send_level(src, dst) if before else None
     try:
-        mixer.setRouteToTrack(src, dst, on)
+        mixer.setRouteTo(src, dst, bool(on))
+        mixer.afterRoutingChanged()
     except Exception as exc:  # noqa: BLE001
-        return {"status": "error", "message": "setRouteToTrack failed: %s" % exc}
+        return {"status": "error", "message": "setRouteTo failed: %s" % exc}
     return {
         "status": "ok", "before": before,
         "after": _read(mixer.getRouteSendActive, src, dst),
+        "level_before": level_before,
     }
 
 
@@ -858,17 +1150,24 @@ def _set_route_send_level(req):
         return {"status": "error", "message": "src and dst must be >= 0"}
     if not (0.0 <= value <= 1.0):
         return {"status": "error", "message": "value must be 0.0..1.0"}
+    if not _read(mixer.getRouteSendActive, src, dst):
+        return {"status": "error",
+                "message": "track %d is not routed to track %d" % (src, dst)}
+    if not hasattr(mixer, "setRouteToLevel"):
+        return {"status": "error",
+                "message": "this FL Studio version can't change send levels from a script"}
     before = _send_level(src, dst)
     try:
-        mixer.setRouteSendLevel(src, dst, value)
+        mixer.setRouteToLevel(src, dst, value)
     except Exception as exc:  # noqa: BLE001
-        return {"status": "error", "message": "setRouteSendLevel failed: %s" % exc}
+        return {"status": "error", "message": "setRouteToLevel failed: %s" % exc}
     return {"status": "ok", "before": before, "after": _send_level(src, dst)}
 
 
 def _transport_play(req):
     try:
-        transport.start()
+        if not transport.isPlaying():   # start() toggles play/pause
+            transport.start()
     except Exception as exc:  # noqa: BLE001
         return {"status": "error", "message": "transport.start failed: %s" % exc}
     return {"status": "ok"}

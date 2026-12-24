@@ -10,7 +10,6 @@ Prereqs:
   - FL Studio running with the "FLTune Support" control surface enabled and
     bound to the loopMIDI input (FLTune-Midi).
   - loopMIDI running with an "FLTune-Midi" virtual port.
-  - Python deps: mido, python-rtmidi.
 
 Usage:
   python bridge/tools/fl_cmd.py <op> [key=value ...]

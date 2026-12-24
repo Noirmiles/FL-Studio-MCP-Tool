@@ -19,26 +19,21 @@ from __future__ import annotations
 import json
 import logging
 import os
+import threading
 import time
 import uuid
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Optional
 
-# mido imports lazily — keeps the import cost out of unit tests that
-# don't need MIDI (they use the FakeFLFilesystem mock that processes
-# requests directly without needing a wake signal).
-_mido = None
+from app.sysex_link import SysExLink
 
 _log = logging.getLogger(__name__)
 
 
-def _get_mido():
-    global _mido
-    if _mido is None:
-        import mido
-        _mido = mido
-    return _mido
+def _get_midi():
+    from app import midi_out
+    return midi_out
 
 
 class FLClientError(Exception):
@@ -79,6 +74,7 @@ class WriteEcho:
     are None when the installed script predates before/after reporting."""
     before: Optional[float] = None
     after: Optional[float] = None
+    level_before: Optional[float] = None   # route_track only
 
 
 def _opt_float(v) -> Optional[float]:
@@ -116,6 +112,7 @@ class RoutingInfo:
     src: int
     dst: int
     level: float        # 0.0 .. 1.0
+    level_known: bool = True   # False when FL can't report send levels
 
 
 @dataclass(frozen=True)
@@ -133,6 +130,9 @@ DEFAULT_BRIDGE_SUBPATH = Path("Documents") / "Image-Line" / "FL Studio" / "Setti
 # Default port name for the wake MIDI port. Windows MIDI typically
 # appends " 0" or " 1" to the loopMIDI port name. We match by prefix.
 DEFAULT_WAKE_PORT_PREFIX = "FLTune-Midi"
+
+# How long to wait for FL to answer over MIDI before using files instead.
+_PROBE_TIMEOUT_S = 1.0
 
 
 def _default_bridge_dir() -> Path:
@@ -165,14 +165,24 @@ class FLClient:
         self._wake_port_name: Optional[str] = None
         self._wake_disabled = False
         # The MIDI output port stays open across requests so we don't pay
-        # the open-close cost on every send (rtmidi can fail under rapid
+        # the open-close cost on every send (opening can fail under rapid
         # fire when the auto-refresh poll overlaps a slider edit). Lazily
         # opened by _send_wake.
         self._wake_port_handle = None
+        # SysEx link, once FL has answered over it. Looked for again after
+        # any timeout, since the user may have switched FL versions.
+        self._link = None
+        self._link_checked = False
+        self._link_lock = threading.Lock()
 
     @property
     def bridge_dir(self) -> Path:
         return self._bridge_dir
+
+    def get_info(self) -> dict:
+        """{"script_version", "api_version"}. Raises FLClientError with
+        "unknown op" when the installed script predates this op."""
+        return self._request({"op": "get_info"})
 
     def get_selected_plugin(
         self, track: Optional[int] = None, slot: Optional[int] = None
@@ -394,6 +404,7 @@ class FLClient:
                     src=int(r["src"]),
                     dst=int(r["dst"]),
                     level=float(r["level"]),
+                    level_known=bool(r.get("level_known", False)),
                 )
                 for r in resp.get("sends", [])
             ]
@@ -438,6 +449,7 @@ class FLClient:
                         src=int(r["src"]),
                         dst=int(r["dst"]),
                         level=float(r["level"]),
+                    level_known=bool(r.get("level_known", False)),
                     )
                     for r in resp.get("routing", [])
                 ],
@@ -455,6 +467,7 @@ class FLClient:
             return WriteEcho(
                 before=_opt_float(resp.get("before")),
                 after=_opt_float(resp.get("after")),
+                level_before=_opt_float(resp.get("level_before")),
             )
         except (TypeError, ValueError) as exc:
             raise FLClientError(f"FL returned unexpected {payload['op']} shape: {exc}") from exc
@@ -531,7 +544,74 @@ class FLClient:
     def transport_record(self, on: bool) -> None:
         self._request({"op": "transport_record", "on": 1 if on else 0})
 
+    def _find_link(self):
+        """The SysEx link if FL answers over it, else None (use files)."""
+        with self._link_lock:
+            if self._link_checked:
+                return self._link
+            self._link_checked = True
+            midi = _get_midi()
+            try:
+                port = self._find_wake_port(midi)
+                if not port or port not in midi.get_input_names():
+                    return None
+                link = SysExLink(midi, port)
+            except OSError as exc:
+                _log.warning("Cannot listen on the MIDI port: %s", exc)
+                return None
+            # get_info changes nothing, so it is safe to send as a probe.
+            probe = uuid.uuid4().hex
+            text = json.dumps({"op": "get_info", "id": probe})
+            try:
+                answered = link.request(probe[:8], text, _PROBE_TIMEOUT_S) is not None
+            except OSError:
+                answered = False
+            if answered:
+                self._link = link
+            else:
+                link.close()
+            return self._link
+
+    def _drop_link(self) -> None:
+        with self._link_lock:
+            link, self._link, self._link_checked = self._link, None, False
+        if link is not None:
+            link.close()
+
+    def _request_sysex(self, link, payload: dict) -> dict:
+        req_id = uuid.uuid4().hex
+        try:
+            raw = link.request(req_id[:8], json.dumps(dict(payload, id=req_id)), self._timeout)
+        except OSError as exc:
+            self._drop_link()
+            raise FLClientError(f"Could not send to FL Studio over MIDI: {exc}") from exc
+        if raw is None:
+            self._drop_link()
+            raise FLClientError(
+                f"Timed out after {self._timeout}s waiting for FL response over MIDI. "
+                "The change may still have been made; read it back before retrying."
+            )
+        try:
+            resp = json.loads(raw)
+        except json.JSONDecodeError as exc:
+            raise FLClientError(f"FL returned malformed JSON: {exc}") from exc
+        return self._checked(resp, req_id)
+
+    @staticmethod
+    def _checked(resp: dict, req_id: str) -> dict:
+        if resp.get("id") != req_id:
+            raise FLClientError(
+                f"Response id mismatch: expected {req_id}, got {resp.get('id')}"
+            )
+        if resp.get("status") != "ok":
+            raise FLClientError(resp.get("message", "FL returned non-ok status"))
+        return resp
+
     def _request(self, payload: dict) -> dict:
+        link = self._find_link()
+        if link is not None:
+            return self._request_sysex(link, payload)
+
         if not self._bridge_dir.exists():
             raise FLClientError(
                 f"FL Studio bridge directory does not exist: {self._bridge_dir}. "
@@ -565,6 +645,7 @@ class FLClient:
                 if resp_path.exists():
                     return self._read_response(resp_path, req_id)
                 time.sleep(self._poll)
+            self._drop_link()
             raise FLClientError(
                 f"Timed out after {self._timeout}s waiting for FL response. "
                 "Is FL Studio running with the FLTune Support control surface enabled?"
@@ -580,15 +661,10 @@ class FLClient:
         """
         if self._wake_disabled:
             return
-        try:
-            mido = _get_mido()
-        except ImportError:
-            # mido not installed — skip wake. Useful for unit tests.
-            self._wake_disabled = True
-            return
+        midi = _get_midi()
 
         if self._wake_port_name is None:
-            self._wake_port_name = self._find_wake_port(mido)
+            self._wake_port_name = self._find_wake_port(midi)
             if self._wake_port_name is None:
                 # No FLTune-Midi port found. Disable wakes for the rest
                 # of the client's life so we don't spam logs.
@@ -598,7 +674,7 @@ class FLClient:
         # CC 1 (mod wheel), value 1, channel 16. Arbitrary — the FL
         # script ignores the data and just uses the message as a trigger
         # to scan the bridge dir.
-        msg = mido.Message("control_change", channel=15, control=1, value=1)
+        msg = (0xBF, 1, 1)
 
         # Persistent port: open once, reuse for every wake. If the send
         # fails because the port handle went stale, drop it and reopen
@@ -606,14 +682,14 @@ class FLClient:
         for attempt in range(2):
             if self._wake_port_handle is None:
                 try:
-                    self._wake_port_handle = mido.open_output(self._wake_port_name)
+                    self._wake_port_handle = midi.open_output(self._wake_port_name)
                 except (OSError, IOError, ValueError):
                     self._wake_port_handle = None
                     if attempt == 1:
                         self._wake_disabled = True
                     continue
             try:
-                self._wake_port_handle.send(msg)
+                self._wake_port_handle.send_short(*msg)
                 return
             except (OSError, IOError, ValueError):
                 # Handle went stale — close it, loop will reopen.
@@ -624,8 +700,20 @@ class FLClient:
                 self._wake_port_handle = None
         self._wake_disabled = True
 
+    def ensure_wake(self) -> bool:
+        """True when the wake port is there. Unlike _send_wake, looks again
+        after an earlier failure, so a long-running client recovers once
+        loopMIDI is started."""
+        if self._wake_port_handle is not None and not self._wake_disabled:
+            return True
+        name = self._find_wake_port(_get_midi())
+        self._wake_port_name = name
+        self._wake_disabled = name is None
+        return name is not None
+
     def close(self) -> None:
-        """Release the held MIDI output port. Safe to call multiple times."""
+        """Release the held MIDI ports. Safe to call multiple times."""
+        self._drop_link()
         if self._wake_port_handle is not None:
             try:
                 self._wake_port_handle.close()
@@ -633,9 +721,9 @@ class FLClient:
                 pass
             self._wake_port_handle = None
 
-    def _find_wake_port(self, mido) -> Optional[str]:
+    def _find_wake_port(self, midi) -> Optional[str]:
         try:
-            outputs = mido.get_output_names()
+            outputs = midi.get_output_names()
         except Exception:  # noqa: BLE001
             return None
         # Case-insensitive: loopMIDI keeps whatever case the user typed
@@ -686,15 +774,7 @@ class FLClient:
             except (json.JSONDecodeError, ValueError):
                 raise FLClientError(f"FL returned malformed JSON: {exc}") from exc
 
-        if resp.get("id") != req_id:
-            raise FLClientError(
-                f"Response id mismatch: expected {req_id}, got {resp.get('id')}"
-            )
-
-        if resp.get("status") != "ok":
-            raise FLClientError(resp.get("message", "FL returned non-ok status"))
-
-        return resp
+        return self._checked(resp, req_id)
 
     @staticmethod
     def _safe_unlink(path: Path) -> None:

@@ -180,7 +180,7 @@ def test_mixer_writes_are_logged_and_undone(safety):
     for _ in range(6):
         assert safety.undo_last().ok
     assert mixer._track_volume[3] == 0.78
-    assert mixer._track_pan[3] == 0.5
+    assert mixer._track_pan[3] == 0.0            # FL pans -1..1
     assert 5 not in mixer._muted and 6 not in mixer._soloed
     assert (1, 4) not in mixer._routes
     assert len(safety.log) == 0
@@ -214,7 +214,7 @@ def test_a_suggestion_undoes_as_one_step(safety):
     assert result.ok and result.label == "Open up the vocal" and result.restored == 4
     assert _params()[(3, 0, 1)] == 0.0 and _params()[(3, 0, 4)] == 0.0
     assert mixer._track_volume[3] == 0.78 and 5 not in mixer._muted
-    assert mixer._track_pan[2] == 0.9            # the manual edit is its own step
+    assert mixer._track_pan[2] == pytest.approx(0.8)            # the manual edit is its own step
     assert safety.log.peek_label() == "pan on track 2"
 
 
