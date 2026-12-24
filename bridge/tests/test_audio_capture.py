@@ -26,7 +26,9 @@ def _install_fake_pyaudiowpatch():
         "index": 7,
         "name": "Speakers (Loopback)",
         "maxInputChannels": 2,
+        "defaultSampleRate": 48000.0,
     }
+    fake_pyaudio_instance.get_device_info_by_index.return_value = {"defaultSampleRate": 48000.0}
     fake_pyaudio_instance.get_sample_size.return_value = 2  # 16-bit = 2 bytes
     fake_stream = MagicMock()
     # Return a fixed chunk of bytes on each read; the capture loop runs
@@ -58,7 +60,7 @@ def test_capture_writes_wav_with_expected_format(fake_pyaudio, tmp_path):
     with wave.open(str(out), "rb") as wav:
         assert wav.getnchannels() == 2
         assert wav.getsampwidth() == 2
-        assert wav.getframerate() == 44100
+        assert wav.getframerate() == 48000   # the device's own rate
 
 
 def test_capture_uses_default_loopback_device_when_unspecified(fake_pyaudio):

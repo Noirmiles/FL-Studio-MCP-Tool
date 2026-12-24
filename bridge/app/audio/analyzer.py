@@ -16,6 +16,8 @@ import numpy as np
 
 
 SCHEMA_VERSION = 1
+MIN_LRA_SECONDS = 10
+SILENT_DBTP = -70
 
 
 def analyze_wav(wav_path: Path) -> dict[str, Any]:
@@ -72,52 +74,46 @@ def _compute_loudness(samples: np.ndarray, sample_rate: int) -> dict[str, Any]:
     meter = pyln.Meter(sample_rate)
     # samples are float; pyloudnorm expects (frames, channels) or (frames,)
     lufs_integrated = float(meter.integrated_loudness(samples))
-    # True peak (dBTP) - max absolute sample, oversampled approx
     true_peak = _true_peak_dbtp(samples)
-    # LRA via pyln.loudness_range if available; fallback to simple range
-    try:
-        lra = float(pyln.normalize.loudness.loudness_range(samples, sample_rate))
-    except Exception:
-        # Approximation: use a windowed measurement.
-        lra = _approximate_lra(samples, sample_rate, meter)
+    lra = _loudness_range(samples, sample_rate, meter)
     # DR14 - a simpler RMS-vs-peak metric
     dr14 = _approximate_dr14(samples, sample_rate)
     return {
         "lufs_integrated": round(lufs_integrated, 2),
         "true_peak_dbtp": round(true_peak, 2),
-        "loudness_range_lra_lu": round(lra, 2),
+        "loudness_range_lra_lu": None if lra is None else round(lra, 2),
         "dynamic_range_dr14": int(dr14),
     }
 
 
 def _true_peak_dbtp(samples: np.ndarray) -> float:
-    # Mono summed; oversample by 4 for a closer-to-truth peak
-    if samples.ndim == 2:
-        mono = samples.mean(axis=1)
-    else:
-        mono = samples
-    # Naive: just take max abs.  For real true-peak you'd 4x oversample.
-    peak = float(np.max(np.abs(mono))) + 1e-12
-    return float(20 * np.log10(peak))
+    """Highest peak of any channel, 4x oversampled to catch peaks between samples."""
+    from scipy.signal import resample_poly
+    if samples.ndim == 1:
+        samples = samples[:, None]
+    block, pad = 480_000, 64     # in blocks, so a long WAV doesn't fill the memory
+    peak = float(np.max(np.abs(samples)))
+    for start in range(0, len(samples), block):
+        lead = min(start, pad)
+        up = resample_poly(samples[start - lead: start + block + pad], 4, 1, axis=0)
+        peak = max(peak, float(np.max(np.abs(up[lead * 4: (lead + block) * 4]))))
+    return float(20 * np.log10(peak + 1e-12))
 
 
-def _approximate_lra(samples: np.ndarray, sample_rate: int, meter) -> float:
-    # Coarse LRA: chunk the signal into 3-second windows, measure each,
-    # take the 95th - 10th percentile of momentary LUFS values.
-    window = int(sample_rate * 3.0)
-    loudness_values = []
-    for start in range(0, samples.shape[0] - window, window):
-        chunk = samples[start: start + window]
-        try:
-            l = meter.integrated_loudness(chunk)
-            if l > -70:
-                loudness_values.append(l)
-        except Exception:
-            continue
-    if len(loudness_values) < 3:
-        return 0.0
-    arr = np.array(loudness_values)
-    return float(np.percentile(arr, 95) - np.percentile(arr, 10))
+def _loudness_range(samples: np.ndarray, sample_rate: int, meter) -> float | None:
+    """Loudness range as in EBU Tech 3342: the 10th to 95th percentile spread of
+    3-second loudness.  None under 10 seconds, too short for it to mean anything."""
+    if len(samples) < sample_rate * MIN_LRA_SECONDS:
+        return None
+    window = sample_rate * 3
+    values = np.array([meter.integrated_loudness(samples[i: i + window])
+                       for i in range(0, len(samples) - window + 1, sample_rate)])
+    values = values[values > -70]
+    if not len(values):
+        return None
+    gate = 10 * np.log10(np.mean(10 ** (values / 10))) - 20
+    values = values[values > gate]
+    return float(np.percentile(values, 95) - np.percentile(values, 10))
 
 
 def _approximate_dr14(samples: np.ndarray, sample_rate: int) -> int:
@@ -154,8 +150,8 @@ def _compute_spectrum(samples: np.ndarray, sample_rate: int) -> dict[str, Any]:
     mono = mono.astype(np.float32)
     centroid = float(np.mean(librosa.feature.spectral_centroid(y=mono, sr=sample_rate)))
     rolloff = float(np.mean(librosa.feature.spectral_rolloff(y=mono, sr=sample_rate, roll_percent=0.85)))
-    # Band energies (dB).  Compute average power in each band relative
-    # to the overall RMS.
+    # Band levels (dB) against the typical slope of a finished mix, with the
+    # middle band at 0.
     bands = {
         "sub_20_60": (20, 60),
         "bass_60_120": (60, 120),
@@ -165,37 +161,28 @@ def _compute_spectrum(samples: np.ndarray, sample_rate: int) -> dict[str, Any]:
         "presence_5k_10k": (5000, 10000),
         "air_10k_20k": (10000, 20000),
     }
-    stft = np.abs(librosa.stft(mono, n_fft=4096))
-    freqs = librosa.fft_frequencies(sr=sample_rate, n_fft=4096)
-    overall_rms = float(np.sqrt(np.mean(stft ** 2))) + 1e-12
-    overall_db = 20 * np.log10(overall_rms)
+    # A long window, to tell sub from bass and neighbouring bass notes apart.
+    n_fft = min(16384, len(mono))
+    stft = np.abs(librosa.stft(mono, n_fft=n_fft))
+    freqs = librosa.fft_frequencies(sr=sample_rate, n_fft=n_fft)
+    power = np.mean(stft ** 2, axis=1)
+    # Finished music falls by roughly 4.5 dB per octave, so level that slope out.
+    level = 10 * np.log10(power * np.maximum(freqs, 1.0) ** 1.5 + 1e-12)
     band_db = {}
     for name, (lo, hi) in bands.items():
         mask = (freqs >= lo) & (freqs < hi)
-        if not mask.any():
-            band_db[name] = -120.0
-            continue
-        band_rms = float(np.sqrt(np.mean(stft[mask] ** 2))) + 1e-12
-        band_db[name] = round(20 * np.log10(band_rms) - overall_db, 2)
+        band_db[name] = float(10 * np.log10(np.mean(10 ** (level[mask] / 10)))) if mask.any() else -120.0
+    middle = float(np.median(list(band_db.values())))
+    band_db = {name: round(db - middle, 2) for name, db in band_db.items()}
 
-    # Top 5 frequency peaks by energy
+    # Top 5 separate peaks by energy.
+    from scipy.signal import find_peaks
     spec_mean = np.mean(stft, axis=1)
-    # Smooth a bit
-    if len(spec_mean) > 32:
-        kernel = np.ones(16) / 16
-        spec_mean_smooth = np.convolve(spec_mean, kernel, mode="same")
-    else:
-        spec_mean_smooth = spec_mean
-    top_idx = np.argsort(spec_mean_smooth)[-5:][::-1]
-    peak_freqs = []
-    overall_rms_for_peak = float(np.sqrt(np.mean(spec_mean ** 2))) + 1e-12
-    for i in top_idx:
-        hz = float(freqs[i])
-        if hz < 20 or hz > 20000:
-            continue
-        e = float(spec_mean[i]) + 1e-12
-        db = round(20 * np.log10(e / overall_rms_for_peak), 2)
-        peak_freqs.append({"hz": int(hz), "energy_db": db})
+    spec_db = 20 * np.log10(spec_mean / (float(np.sqrt(np.mean(spec_mean ** 2))) + 1e-12) + 1e-12)
+    found, _ = find_peaks(spec_db, prominence=3, height=float(spec_db.max()) - 60)
+    found = [i for i in found if 20 <= freqs[i] <= 20000]
+    peak_freqs = [{"hz": int(round(float(freqs[i]))), "energy_db": round(float(spec_db[i]), 2)}
+                  for i in sorted(found, key=lambda i: -spec_db[i])[:5]]
 
     return {
         "spectral_centroid_hz": int(centroid),
@@ -221,8 +208,8 @@ def _compute_transients(samples: np.ndarray, sample_rate: int) -> dict[str, Any]
     events_per_second = round(len(onsets) / max(duration_s, 0.001), 2)
     try:
         tempo, _ = librosa.beat.beat_track(y=mono, sr=sample_rate, onset_envelope=onset_env)
-        # tempo is a numpy scalar
-        tempo = int(round(float(tempo)))
+        # a number or a one-item array, depending on the librosa version
+        tempo = int(round(float(np.atleast_1d(tempo)[0])))
     except Exception:
         tempo = 0
     # Average attack time approximation: median time-to-peak for each
@@ -286,11 +273,10 @@ def _compute_stereo(samples: np.ndarray) -> dict[str, Any]:
     M_rms = float(np.sqrt(np.mean(M ** 2))) + 1e-12
     S_rms = float(np.sqrt(np.mean(S ** 2))) + 1e-12
     width = round(S_rms / (M_rms + S_rms), 2)
-    # Mono compatibility: dB loss when summing to mono vs L+R RMS
-    mono_sum = L + R
-    mono_sum_rms = float(np.sqrt(np.mean(mono_sum ** 2))) + 1e-12
-    LR_rms = float(np.sqrt(np.mean(L ** 2) + np.mean(R ** 2))) + 1e-12
-    mono_loss_db = round(20 * np.log10(mono_sum_rms / LR_rms), 2)
+    # Level of the mono mix against the stereo signal: 0 dB for identical
+    # channels, -3 dB for unrelated ones, far lower when they cancel out.
+    stereo_rms = float(np.sqrt((np.mean(L ** 2) + np.mean(R ** 2)) / 2)) + 1e-12
+    mono_loss_db = max(-60.0, round(20 * np.log10(M_rms / stereo_rms), 2))
     return {
         "correlation_coefficient": round(correlation, 3),
         "stereo_width_score": float(width),
@@ -302,13 +288,16 @@ def _compute_stereo(samples: np.ndarray) -> dict[str, Any]:
 # Warnings + diagnoses derived from the numeric features
 # ---------------------------------------------------------------------
 def _derive_warnings(loudness: dict, spectrum: dict, stereo: dict) -> tuple[list[str], list[str]]:
+    if loudness["true_peak_dbtp"] < SILENT_DBTP:
+        return ["The recording is silent - ignore the other measurements"], ["silent"]
     warnings = []
     diagnoses = []
     # Loudness
     if loudness["lufs_integrated"] > -7:
         warnings.append("Integrated LUFS hotter than -7 - likely over-limited / fatiguing")
         diagnoses.append("over_limited")
-    if loudness["loudness_range_lra_lu"] < 4:
+    lra = loudness["loudness_range_lra_lu"]
+    if lra is not None and lra < 4:
         warnings.append("Loudness range below 4 LU - dynamics squashed")
         diagnoses.append("low_dynamics")
     if loudness["true_peak_dbtp"] > -0.3:
@@ -316,20 +305,23 @@ def _derive_warnings(loudness: dict, spectrum: dict, stereo: dict) -> tuple[list
         diagnoses.append("clipping_risk")
     # Spectrum
     bands = spectrum["frequency_bands_db"]
-    if bands.get("low_mid_120_500", 0) > -1.5:
+    core = [bands[b] for b in ("bass_60_120", "low_mid_120_500", "mid_500_2k", "high_mid_2k_5k")]
+    # A lone kick or bass isn't a mix, so its balance says nothing.
+    full_mix = max(core) - min(core) < 18
+    if full_mix and bands["low_mid_120_500"] > 6:
         warnings.append("High 120-500 Hz energy - possible boxiness/mud")
         diagnoses.append("boxiness")
-    if bands.get("air_10k_20k", -100) < -8:
+    if full_mix and bands["air_10k_20k"] < -12:
         warnings.append("Air band 10-20 kHz quieter than typical - mix may lack sheen")
         diagnoses.append("low_air")
-    if bands.get("sub_20_60", -100) < -12:
+    if full_mix and bands["sub_20_60"] < -12:
         warnings.append("Sub 20-60 Hz energy low - bass foundation may be thin")
         diagnoses.append("thin_sub")
     # Stereo
     if stereo["correlation_coefficient"] < 0.7:
         warnings.append("Stereo correlation below 0.7 - check mono compatibility")
         diagnoses.append("mono_risk")
-    if stereo["mono_compatibility_db_loss"] < -2:
+    if stereo["mono_compatibility_db_loss"] < -5:
         warnings.append(f"Mono summing loses {abs(stereo['mono_compatibility_db_loss']):.1f} dB - phase issues likely")
         diagnoses.append("phase_issues")
     return warnings, diagnoses

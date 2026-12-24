@@ -1,8 +1,8 @@
 """WASAPI loopback audio capture for FLTune Support analysis.
 
 Records N seconds of system audio output from the default WASAPI
-loopback device — typically the FL Studio master output if FL is the
-focused audio source.  Output is a 44.1 kHz / 16-bit stereo WAV.
+loopback device: everything playing on the default output, not only FL
+Studio.  Output is a 16-bit stereo WAV at the device's own sample rate.
 
 Used by the chat's 'Analyze' button: capture -> analyzer -> structured
 JSON -> LLM proposes mix moves.
@@ -47,11 +47,13 @@ def _default_loopback_device(pyaudio_module):
 def capture_loopback(
     duration_s: float = 8.0,
     device_index: Optional[int] = None,
-    sample_rate: int = 44100,
+    sample_rate: Optional[int] = None,
     channels: int = 2,
     output_path: Optional[Path] = None,
 ) -> Path:
     """Record `duration_s` seconds of WASAPI loopback audio to a WAV file.
+
+    `sample_rate` defaults to the device's own.
 
     Returns the WAV path.  If `output_path` is None, writes to a
     temp file in the system temp dir.
@@ -76,6 +78,11 @@ def capture_loopback(
         if device_index is None:
             info = _default_loopback_device(pyaudio)
             device_index = int(info["index"])
+        else:
+            info = p.get_device_info_by_index(device_index)
+        # Shared-mode WASAPI only opens at the device's own rate.
+        if sample_rate is None:
+            sample_rate = int(info["defaultSampleRate"])
 
         chunk = 1024
         try:
