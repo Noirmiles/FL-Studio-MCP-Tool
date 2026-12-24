@@ -20,9 +20,13 @@ audio = [
     "scipy>=1.13.0",
 ]
 dev = ["pytest>=8.0"]
+build = ["pyinstaller>=6.16"]
 
 [project.scripts]
 fltune-mcp = "app.mcp_server:main"
+
+[project.gui-scripts]
+fltune-status = "app.status_window:main"
 
 [tool.setuptools.packages.find]
 include = ["app*"]

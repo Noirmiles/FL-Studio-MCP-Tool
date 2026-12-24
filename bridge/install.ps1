@@ -37,10 +37,23 @@ if (-not (Test-Path -LiteralPath $venvPython)) {
 & $venvPython -m pip install --only-binary=:all: -e "$($PSScriptRoot)[audio]"
 if ($LASTEXITCODE -ne 0) { throw "Installing the Python packages failed (see above)." }
 Write-Host "Python dependencies installed." -ForegroundColor Green
+
+$shortcut = Join-Path ([Environment]::GetFolderPath("Programs")) "FL Tune Support.lnk"
+try {
+    $link = (New-Object -ComObject WScript.Shell).CreateShortcut($shortcut)
+    $link.TargetPath = Join-Path $PSScriptRoot ".venv\Scripts\fltune-status.exe"
+    $link.WorkingDirectory = $PSScriptRoot
+    $link.IconLocation = Join-Path $PSScriptRoot "app\data\fltune.ico"
+    $link.Description = "Shows whether FL Studio is ready for your AI app"
+    $link.Save()
+    Write-Host "Added 'FL Tune Support' to the Start menu." -ForegroundColor Green
+} catch {
+    Write-Host "Could not add the Start menu shortcut: $_" -ForegroundColor Yellow
+}
 Write-Host ""
 Write-Host "Next steps:" -ForegroundColor Cyan
 Write-Host "  1. Create a loopMIDI port named FLTune-Midi and leave loopMIDI running."
 Write-Host "  2. Restart FL Studio, then open Options > MIDI settings."
 Write-Host "  3. Enable the FLTune-Midi input and set its Controller type to 'FLTune Support'."
-Write-Host "  4. View > Script output should show an [FLTune] line with 'bridge ready'."
+Write-Host "  4. Open 'FL Tune Support' from the Start menu. Its lights show what is ready."
 Write-Host "Full instructions: $(Join-Path (Split-Path $PSScriptRoot) 'docs\setup.md')"

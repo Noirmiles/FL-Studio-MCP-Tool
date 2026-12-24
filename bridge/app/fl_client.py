@@ -11,8 +11,6 @@ The MIDI wake is required because FL Studio's MIDI scripting subsystem
 only fires script hooks in response to MIDI traffic — OnIdle is never
 called for our script.
 
-See docs/superpowers/specs/2026-06-12-bridge-v0-file-ipc-pivot.md
-and docs/superpowers/specs/2026-06-12-midi-wake-trigger.md.
 """
 from __future__ import annotations
 
@@ -178,6 +176,15 @@ class FLClient:
     @property
     def bridge_dir(self) -> Path:
         return self._bridge_dir
+
+    @property
+    def over_midi(self) -> bool:
+        """True once FL Studio has answered over MIDI rather than files."""
+        return self._link is not None
+
+    def wake_port(self) -> Optional[str]:
+        """The FLTune-Midi port's full name if it exists right now."""
+        return self._find_wake_port(_get_midi())
 
     def get_info(self) -> dict:
         """{"script_version", "api_version"}. Raises FLClientError with

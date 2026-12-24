@@ -54,7 +54,18 @@ powershell -ExecutionPolicy Bypass -File .\install.ps1
 
 It takes a few minutes. It copies `device_fltune.py` into
 `Documents\Image-Line\FL Studio\Settings\Hardware\FLTune Support\` and installs
-the Python packages into `bridge\.venv`. Keep the window open for step 5.
+the Python packages into `bridge\.venv`. It also adds **FL Tune Support** to
+your Start menu. Keep the window open for step 5.
+
+**FL Tune Support** shows a light for each part of the setup. Open it now and
+leave it open while you do the next steps:
+
+<img src="assets/status-window.png" alt="The FL Tune Support window. loopMIDI, the FLTune-Midi port, the FL Studio script and FL Studio have green lights. The AI app light is gray, with a Show me how button." width="420" />
+
+- **Green:** ready.
+- **Red:** needs fixing. Where there's a button, it fixes the problem or opens
+  the right part of this guide.
+- **Gray:** waiting for another step, or not needed.
 
 If your FL Studio keeps its user data in another folder, also copy
 `bridge\fl\device_fltune.py` to `Settings\Hardware\FLTune Support\` inside that
@@ -72,8 +83,9 @@ Start FL Studio. If it was already open, close it and start it again. Open
 
 <img src="assets/setup-fl-midi.png" alt="FL Studio's MIDI settings: 1, the FLTune-Midi input. 2, the Enable switch. 3, Controller type set to FLTune Support." width="500" />
 
-To check it, open **View > Script output**, choose the **FLTune-Midi** tab and
-find the line that starts with `[FLTune]`:
+The **FL Studio** light in the FL Tune Support window should turn green. If it
+doesn't, open **View > Script output** in FL Studio, choose the **FLTune-Midi**
+tab and find the line that starts with `[FLTune]`:
 
 | It says | What to do |
 |---|---|
@@ -145,7 +157,8 @@ Open a project, save it, and ask your AI:
 - *"What's on mixer track 1?"*
 - *"Turn track 1 down a little, then undo it."*
 
-If the first one fails, the answer says what to fix.
+If the first one fails, the answer says what to fix. You can also open **FL Tune
+Support** from the Start menu and look for a red light.
 
 ## Troubleshooting
 
@@ -183,8 +196,10 @@ MIDI port as SysEx messages.
 
 ## Uninstall
 
-This removes the script. Then restart FL Studio.
+This removes the script and the Start menu shortcut. Then restart FL Studio and
+delete the project folder.
 
 ```powershell
 Remove-Item -Recurse "$env:USERPROFILE\Documents\Image-Line\FL Studio\Settings\Hardware\FLTune Support"
+Remove-Item "$([Environment]::GetFolderPath('Programs'))\FL Tune Support.lnk"
 ```

@@ -80,10 +80,13 @@ assumes nothing. The short version:
 
 Then ask: *"Is FL Studio connected?"*
 
+Something not working? Open **FL Tune Support** from the Start menu. Its lights
+show which part needs fixing, and how.
+
+<img src="docs/assets/status-window.png" alt="The FL Tune Support window. loopMIDI, the FLTune-Midi port, the FL Studio script and FL Studio have green lights. The AI app light is gray, with a Show me how button." width="420" />
+
 > [!TIP]
 > Save your project before letting an AI change it.
-
-<img src="docs/assets/setup-fl-midi.png" alt="FL Studio's MIDI settings: 1, the FLTune-Midi input. 2, the Enable switch. 3, Controller type set to FLTune Support." width="480" />
 
 ## Compatibility
 

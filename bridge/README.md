@@ -9,6 +9,12 @@ use it from Claude or another MCP client.
 Follow the [setup guide](../docs/setup.md). It covers Claude Code, Claude
 Desktop and other MCP clients. The client has to run on the same PC as FL Studio.
 
+## Status window
+
+`.venv\Scripts\fltune-status.exe`, or **FL Tune Support** in the Start menu,
+shows a light for each part of the setup. It never changes your project.
+`tools\build_status_app.ps1` builds it as one file that needs no Python.
+
 ## Tools
 
 | Tool | What it does |
