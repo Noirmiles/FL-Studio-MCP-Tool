@@ -20,7 +20,7 @@ import os
 import threading
 import time
 import uuid
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Optional
 
@@ -103,6 +103,21 @@ class SlotInfo:
     slot: int
     plugin_name: str
     param_count: int
+
+
+@dataclass(frozen=True)
+class LoadedEffect:
+    track: int
+    slot: int
+    plugin_name: str
+    shown_name: str = ""    # the name on the mixer slot, which the user can change
+
+
+@dataclass(frozen=True)
+class ChannelInfo:
+    name: str
+    plugin_name: str        # "" for sampler and audio channels
+    index: int = 0
 
 
 @dataclass(frozen=True)
@@ -541,6 +556,55 @@ class FLClient:
             return int(resp.get("track", track))
         except (TypeError, ValueError):
             return track
+
+    # --- adding plugins (see app/plugin_adder.py) ------------------------
+
+    def get_all_plugins(self) -> list[LoadedEffect]:
+        """Every effect on every mixer track."""
+        resp = self._request({"op": "get_all_plugins"})
+        try:
+            return [LoadedEffect(int(t), int(s), str(name), str(shown))
+                    for t, s, name, shown in resp["plugins"]]
+        except (TypeError, KeyError, ValueError) as exc:
+            raise FLClientError(f"FL returned unexpected get_all_plugins shape: {exc}") from exc
+
+    def get_channels(self) -> list[ChannelInfo]:
+        """The channel rack, top to bottom."""
+        resp = self._request({"op": "get_channels"})
+        try:
+            return [ChannelInfo(str(name), str(plugin), i)
+                    for i, (name, plugin) in enumerate(resp["channels"])]
+        except (TypeError, KeyError, ValueError) as exc:
+            raise FLClientError(f"FL returned unexpected get_channels shape: {exc}") from exc
+
+    def focus_mixer(self, track: int) -> None:
+        self._request({"op": "focus_mixer", "track": int(track)})
+
+    def open_picker(self, track: Optional[int] = None) -> None:
+        """Open FL's plugin picker: effects for `track`, or instruments."""
+        payload: dict = {"op": "open_picker"}
+        if track is not None:
+            payload["track"] = int(track)
+        self._request(payload)
+
+    def set_effect_enabled(self, track: int, slot: int, on: bool,
+                           expect_plugin: Optional[str] = None) -> WriteEcho:
+        payload = {"op": "set_effect_enabled", "track": int(track), "slot": int(slot),
+                   "on": 1 if on else 0}
+        if expect_plugin:
+            payload["expect_plugin"] = expect_plugin
+        # FL can ignore this just after it loaded the plugin, so check and retry.
+        first = echo = self._write(payload)
+        for attempt in range(5):
+            if echo.after == float(bool(on)):
+                return replace(echo, before=first.before)
+            time.sleep(0.2 * (attempt + 1))
+            echo = self._write(payload)
+        raise FLClientError(f"FL Studio didn't switch the effect {'on' if on else 'off'}")
+
+    def mute_channel(self, channel: int, on: bool, expect_name: str) -> WriteEcho:
+        return self._write({"op": "mute_channel", "channel": int(channel), "on": 1 if on else 0,
+                            "expect_name": expect_name})
 
     def transport_play(self) -> None:
         self._request({"op": "transport_play"})

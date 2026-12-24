@@ -24,9 +24,13 @@ from pydantic import BaseModel, Field
 from app import mix_notes
 from app.curves import Physical
 from app.fl_client import FLClient, FLClientError, TrackInfo
+from app.plugin_adder import PluginAddError, PluginAdder
+from app.plugin_library import (
+    EFFECT, INSTRUMENT, Plugin, PluginLibrary, database_dir, engineer_gear as gear_in_notes, engineers_using,
+)
 from app.safety import SafetyLayer
 
-SCRIPT_VERSION = 5   # must match fl/device_fltune.py
+SCRIPT_VERSION = 6   # must match fl/device_fltune.py
 MAX_WAV_SECONDS = 600
 _DEFAULT_NAME = re.compile(r"^(Insert|Track) \d+$")
 
@@ -52,7 +56,14 @@ Tools for mixing in FL Studio. Call fl_status first if anything fails.
   the change, even if the user has since moved the same control by hand.
 - You cannot hear the mix. analyze_audio gives measurements only; ask the user
   how a change sounds, and make small changes they can judge.
-- Plugins can't be loaded from here. Ask the user to load them.
+- To add a plugin: find_plugins by what it should do ("remove clicks"), prefer a
+  specific tool over a general one, then add_effect or add_instrument with the
+  exact name. Add one or two at a time and read the new plugin's parameters
+  before changing them. Don't add what a plugin already on the track can do.
+- An added plugin can't be removed from here. undo_last switches it off, and the
+  user can delete it in FL Studio.
+- The order of effects matters: new ones go in the next free slot, after the
+  others. Repair tools belong first, so tell the user when one should be moved.
 """
 
 _READ = ToolAnnotations(readOnlyHint=True, openWorldHint=False)
@@ -125,8 +136,18 @@ def _analyze_file(wav_path: str) -> dict:
     return analyze_wav(path)
 
 
-def build_server(client: Optional[FLClient] = None, require_wake: bool = True) -> MCPServer:
+def _plugin_view(p: Plugin) -> dict:
+    view = {"name": p.name, "for": list(p.jobs), "vendor": p.vendor}
+    engineers = engineers_using(p)
+    return {**view, "in_notes_about": engineers} if engineers else view
+
+
+def build_server(client: Optional[FLClient] = None, require_wake: bool = True,
+                 library: Optional[PluginLibrary] = None,
+                 adder: Optional[PluginAdder] = None) -> MCPServer:
     client = client if client is not None else FLClient()
+    library = library if library is not None else PluginLibrary(database_dir(client.bridge_dir))
+    adder = adder if adder is not None else PluginAdder(client, library.database)
     safety = SafetyLayer(client)
     lock = threading.Lock()   # tools run on worker threads; FL gets one at a time
     server = MCPServer("fltune-support", title="FL Tune Support",
@@ -167,6 +188,14 @@ def build_server(client: Optional[FLClient] = None, require_wake: bool = True) -
             if s.slot == slot - 1:
                 return s.plugin_name
         raise ToolError(f"Track {track} slot {slot} is empty")
+
+    def installed(name: str, kind: str) -> Plugin:
+        plugin = library.get(name, kind)
+        if plugin is None:
+            close = [p.name for p in library.search(name, kind)[:5]]
+            hint = f" Similar: {', '.join(close)}." if close else " Use find_plugins to search."
+            raise ToolError(f"There is no {kind} named {name!r} in FL Studio's plugin list.{hint}")
+        return plugin
 
     def unit_range(name: str, value: float) -> None:
         if not 0.0 <= value <= 1.0:
@@ -266,6 +295,37 @@ def build_server(client: Optional[FLClient] = None, require_wake: bool = True) -
             "matching": len(found),
         }
 
+    @tool(_READ, uses_fl=False)
+    def find_plugins(query: str = "", kind: Literal["effect", "instrument"] = "effect",
+                     limit: int = 12, rescan: bool = False) -> dict[str, Any]:
+        """Search the user's installed plugins by job, name or maker.
+
+        Say what the plugin should do ("remove clicks", "warm tape", "de-esser").
+        Without a query, counts the plugins for each job. in_notes_about names the
+        engineers whose bundled notes mention that plugin or the hardware it copies.
+        rescan reads FL Studio's list again; if a new plugin is still missing, the
+        user has to run Find installed plugins in FL's Plugin Manager."""
+        plugins = library.rescan() if rescan else library.plugins()
+        if not plugins:
+            raise ToolError(f"FL Studio's plugin list wasn't found in {library.database}. Open FL "
+                            "Studio's Plugin Manager and click Find installed plugins.")
+        if not query.strip():
+            return {"kind": kind, "installed": len(library.families(kind)),
+                    "by_job": library.job_counts(kind)}
+        found = library.search(query, kind)
+        return {"plugins": [_plugin_view(p) for p in found[:max(1, limit)]], "matching": len(found),
+                "jobs_to_search": library.jobs_matching(query, kind)}
+
+    @tool(_READ, uses_fl=False)
+    def engineer_gear(engineer: str) -> dict[str, Any]:
+        """Gear named in the bundled notes about a well-known engineer, and which of
+        the user's plugins match it.
+
+        A match is the same plugin or a model of the same hardware. Read the note:
+        it may say what the engineer avoids."""
+        name, gear = gear_in_notes(library, engineer)
+        return {"engineer": name, "gear": gear}
+
     # --- changing --------------------------------------------------------
 
     @tool(_WRITE)
@@ -300,6 +360,50 @@ def build_server(client: Optional[FLClient] = None, require_wake: bool = True) -
                 for r in batch.results
             ],
         }
+
+    @tool(_WRITE)
+    def add_effect(track: int, plugin: str) -> dict[str, Any]:
+        """Add an installed effect to a mixer track, in the next free slot.
+
+        `plugin` is a name from find_plugins. FL Studio's plugin picker opens for a
+        moment, and the plugin's own window may open. Large plugins can take half a
+        minute. One undo step, which switches the effect off."""
+        chosen = installed(plugin, EFFECT)
+        find_track(track)
+        try:
+            added = adder.add_effect(chosen, track)
+        except PluginAddError as exc:
+            raise ToolError(str(exc)) from exc
+        safety.record_added_effect(track, added.slot, added.plugin_name)
+        return {"added": added.plugin_name, "track": track, "slot": added.slot + 1,
+                "plugins": [{"slot": s.slot + 1, "plugin": s.plugin_name}
+                            for s in client.get_track_chain(track)]}
+
+    @tool(_WRITE)
+    def add_instrument(plugin: str) -> dict[str, Any]:
+        """Add an installed instrument to the channel rack.
+
+        `plugin` is a name from find_plugins with kind "instrument". One undo step,
+        which mutes the new channel."""
+        chosen = installed(plugin, INSTRUMENT)
+        try:
+            added = adder.add_instrument(chosen)
+        except PluginAddError as exc:
+            raise ToolError(str(exc)) from exc
+        safety.record_added_instrument(added.channel, client.get_channels()[added.channel].name)
+        return {"added": added.plugin_name or chosen.name, "channel": added.channel + 1}
+
+    @tool(_WRITE)
+    def set_effect_enabled(track: int, slot: int, plugin: str, enabled: bool) -> dict[str, Any]:
+        """Switch one effect on or off, for example to compare with and without it.
+
+        `plugin` is the name get_track shows for that slot. One undo step."""
+        actual = find_plugin(track, slot)
+        if actual.strip().lower() != plugin.strip().lower():
+            raise ToolError(f"Track {track} slot {slot} holds {actual}, not {plugin}. "
+                            "Nothing was changed.")
+        echo = safety.set_effect_enabled(track, slot - 1, enabled, actual)
+        return {"plugin": actual, "was_enabled": bool(echo.before), "enabled": bool(echo.after)}
 
     @tool(_WRITE)
     def set_track(track: int, volume: Optional[float] = None, pan: Optional[float] = None,
@@ -384,7 +488,7 @@ def build_server(client: Optional[FLClient] = None, require_wake: bool = True) -
         if not result.label:
             return {"undone": None, "message": "There is nothing to undo"}
         return {"undone": result.label, "ok": result.ok, "writes_restored": result.restored,
-                "problems": result.problems, "next_undo": safety.log.peek_label()}
+                "problems": result.problems, "notes": result.notes, "next_undo": safety.log.peek_label()}
 
     # --- measuring and notes ---------------------------------------------
 

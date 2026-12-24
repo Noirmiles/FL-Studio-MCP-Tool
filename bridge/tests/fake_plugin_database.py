@@ -1,0 +1,68 @@
+"""FL Studio's plugin list on disk, and a picker that searches it as FL does."""
+import difflib
+import sys
+from pathlib import Path
+
+from app.plugin_adder import PickerWindow
+
+
+def add_plugin(database: Path, name: str, kind="Effects", folder="VST3", vendor="", category="",
+               favorite=False) -> Path:
+    path = database / "Installed" / kind / folder / f"{name}.fst"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_bytes(name.encode())     # stands in for "loads this plugin"
+    path.with_suffix(".nfo").write_text(
+        f"ps_name={name}\nps_file_vendorname_0={vendor}\nps_file_category_0={category}\n", "utf-8")
+    if favorite:
+        mine = database / kind / "My folder" / f"{name}.fst"
+        mine.parent.mkdir(parents=True, exist_ok=True)
+        mine.write_bytes(name.encode())
+    return path
+
+
+class FakePicker(PickerWindow):
+    def __init__(self, database: Path) -> None:
+        self.database = database
+        self.typed = ""
+        self.waiting_message = None
+        self.after_enter = None         # replaces what Enter does
+
+    @property
+    def ui(self):
+        return sys.modules["ui"]
+
+    def is_open(self):
+        return self.ui.picker is not None
+
+    def message(self):
+        return self.waiting_message
+
+    def type(self, text):
+        self.typed += text
+
+    def press(self, key):
+        kind, self.ui.picker = self.ui.picker, None
+        typed, self.typed = self.typed, ""
+        if key != self.ENTER:
+            return
+        if self.after_enter:
+            self.after_enter()
+            return
+        root = self.database / ("Effects" if kind else "Generators")
+        entries = {p.stem: p for p in root.rglob("*.fst")}
+        closest = difflib.get_close_matches(typed, entries, n=1, cutoff=0)
+        if closest:
+            self.load(entries[closest[0]].read_bytes().decode(), closest[0], kind)
+
+    @staticmethod
+    def load(plugin, shown, is_effect):
+        plugins, mixer = sys.modules["plugins"], sys.modules["mixer"]
+        if not is_effect:
+            sys.modules["channels"].names.append(shown)
+            plugins._channel_plugins.append(plugin)
+            return
+        chain = plugins._chains.setdefault(mixer.trackNumber(), {})
+        slot = next((s for s in range(10) if s not in chain), None)
+        if slot is not None:
+            chain[slot] = (plugin, 4)
+            plugins._shown[mixer.trackNumber(), slot] = shown

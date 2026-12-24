@@ -18,6 +18,7 @@ class FakeMixer:
         self._track_volume = {i: 0.78 for i in range(126)}
         self._track_pan = {i: 0.0 for i in range(126)}  # -1.0 left .. 1.0 right
         self._muted: set[int] = set()
+        self._effects_off: set[tuple[int, int]] = set()
         self._soloed: set[int] = set()
         self._routes: dict[tuple[int, int], float] = {(3, 0): 1.0, (1, 0): 1.0, (2, 0): 1.0}
         # Per-route send levels (only meaningful when the route is active).
@@ -25,6 +26,16 @@ class FakeMixer:
 
     def trackCount(self): return self._track_count
     def trackNumber(self): return self._focused
+    def setTrackNumber(self, track): self._focused = track
+
+    def getTrackPluginId(self, track, slot): return (track * 64 + slot) << 16
+
+    # Effect slots: despite the name, state 1 means the effect is ON.
+    def getPluginMuteState(self, track, slot): return 0 if (track, slot) in self._effects_off else 1
+
+    def setPluginMuteState(self, track, slot, state):
+        (self._effects_off.discard if state else self._effects_off.add)((track, slot))
+
     def getTrackName(self, idx): return self._track_names.get(idx, f"Track {idx}")
     def getTrackVolume(self, idx): return self._track_volume.get(idx, 0.78)
     def getTrackPan(self, idx): return self._track_pan.get(idx, 0.0)
@@ -104,6 +115,9 @@ class FakePlugins:
         }
         # Add the Spreader to track 0 so (0, 9, 0) is valid.
         self._chains.setdefault(0, {})[9] = ("FakeSpreader", 1)
+        # Names shown on the slots, where they differ; plugins on channels.
+        self._shown: dict[tuple[int, int], str] = {}
+        self._channel_plugins: list[str] = []
         # Names for params tests care about; the rest read "Param N".
         self._param_names: dict[tuple[int, int, int], str] = {}
         # Optional display override: (track, slot, param_index) -> fn(value) -> str
@@ -113,7 +127,11 @@ class FakePlugins:
             (0, 9, 0): 0.0,
         }
 
-    def getPluginName(self, track, slot, useFL=0):
+    def getPluginName(self, track, slot=-1, userName=0):
+        if slot == -1:
+            return self._channel_plugins[track]
+        if userName and (track, slot) in self._shown:
+            return self._shown[track, slot]
         return self._chains.get(track, {}).get(slot, ("", 0))[0]
 
     def getParamCount(self, track, slot):
@@ -144,6 +162,17 @@ class FakePlugins:
 class FakeGeneral:
     def getVersion(self): return 40
 
+    def processRECEvent(self, event, value, flags):
+        """Only an effect's on/off light (REC_Plug_Mute)."""
+        import sys
+        fl_mixer = sys.modules["mixer"]
+        if event & 0xFFFF != 0x1F00 or event < 0x20000000:
+            return 0
+        track, slot = divmod((event - 0x20001F00) >> 16, 64)
+        if flags & 1:
+            (fl_mixer._effects_off.discard if value else fl_mixer._effects_off.add)((track, slot))
+        return 0 if (track, slot) in fl_mixer._effects_off else 1
+
 
 class FakeTransport:
     def __init__(self):
@@ -160,6 +189,39 @@ class FakeTransport:
     def record(self):
         """Toggles record-arm, matching real FL API."""
         self._recording = not self._recording
+
+
+class FakeChannels:
+    def __init__(self):
+        self.names = []
+        self.muted = set()
+
+    def channelCount(self, globalCount=False): return len(self.names)
+    def getChannelName(self, index): return self.names[index]
+    def isChannelMuted(self, index): return index in self.muted
+
+    def muteChannel(self, index, value=-1):
+        on = index not in self.muted if value == -1 else value
+        (self.muted.add if on else self.muted.discard)(index)
+
+
+class FakeUI:
+    """Window 0 is the mixer."""
+    def __init__(self):
+        self.focused = None
+        self.picker = None      # None, or 0 for instruments and 1 for effects
+        self.steals_focus = 0   # how many times another window takes the focus back
+
+    def showWindow(self, window): pass
+
+    def setFocused(self, window):
+        self.focused = window
+        if self.steals_focus:
+            self.steals_focus -= 1
+            self.focused = None
+
+    def getFocused(self, window): return self.focused == window
+    def showPicker(self, x, category): self.picker = category
 
 
 class FakeDevice:
@@ -181,12 +243,14 @@ def install_fakes():
     sys.modules["general"] = FakeGeneral()
     sys.modules["transport"] = FakeTransport()
     sys.modules["device"] = FakeDevice()
-    # device_fltune.py also imports 'ui' at the top
-    class _UI: pass
-    sys.modules["ui"] = _UI()
+    sys.modules["ui"] = FakeUI()
+    sys.modules["channels"] = FakeChannels()
+    for name in ("Kick", "Clap"):
+        sys.modules["channels"].names.append(name)
+        sys.modules["plugins"]._channel_plugins.append("")
 
 
 def uninstall_fakes():
     import sys
-    for name in ("mixer", "plugins", "general", "transport", "ui", "device"):
+    for name in ("mixer", "plugins", "general", "transport", "ui", "device", "channels"):
         sys.modules.pop(name, None)

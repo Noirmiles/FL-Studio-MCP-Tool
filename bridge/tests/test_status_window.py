@@ -52,11 +52,11 @@ def pump(root, until):
 def test_shows_results_and_buttons(root, monkeypatch):
     opened = []
     monkeypatch.setattr(status_window.webbrowser, "open", opened.append)
-    checker = FakeChecker(checks(OK, BAD, OK, WAIT, WAIT, WAIT))
+    checker = FakeChecker(checks(OK, BAD, OK, WAIT, WAIT, WAIT, WAIT))
     window = status_window.StatusWindow(root, checker, dark=True)
     window.start()
     pump(root, lambda: window.summary["text"] == "1 thing to fix")
-    assert [bool(r.button.grid_info()) for r in window.rows] == [False, True] + [False] * 4
+    assert [bool(r.button.grid_info()) for r in window.rows] == [False, True] + [False] * 5
     runs = checker.runs
     window.rows[1].button.invoke()
     assert opened == [status_window.LINKS["help_port"]]
@@ -70,7 +70,7 @@ def test_a_crashing_check_is_shown_and_not_fatal(root):
     window = status_window.StatusWindow(root, checker, dark=False)
     window.start()
     pump(root, lambda: window.summary["text"] == "Couldn't run the checks")
-    checker.checks = checks(*[OK] * 6)
+    checker.checks = checks(*[OK] * 7)
     window.watcher.check_now()
     pump(root, lambda: window.summary["text"] == "Ready to mix")
     window.close()
@@ -83,7 +83,7 @@ def test_install_error_is_explained(root, monkeypatch):
     def fail(folder):
         raise OSError("Open FL Studio once")
     monkeypatch.setattr(status, "install_script", fail)
-    checker = FakeChecker(checks(*[OK] * 6))
+    checker = FakeChecker(checks(*[OK] * 7))
     checker.client = type("Client", (), {"bridge_dir": None})()
     status_window.StatusWindow(root, checker, dark=False).act("install_script")
     assert shown == ["Open FL Studio once"]
@@ -92,5 +92,24 @@ def test_install_error_is_explained(root, monkeypatch):
 def test_every_action_is_handled():
     import inspect
     import re
-    used = set(re.findall(r'"((?:help|get|open|install)_\w+)"\)', inspect.getsource(status)))
-    assert used and used <= set(status_window.LINKS) | {"open_loopmidi", "install_script"}
+    used = set(re.findall(r'"((?:help|get|open|install|show)_\w+)"\)', inspect.getsource(status)))
+    assert used and used <= set(status_window.LINKS) | {"open_loopmidi", "install_script", "show_plugins"}
+
+
+def test_plugin_list_sorts_by_job_and_rescans(root, tmp_path):
+    from app.plugin_library import PluginLibrary
+    from tests.fake_plugin_database import add_plugin
+    add_plugin(tmp_path, "RX 12 De-click", vendor="iZotope")
+    add_plugin(tmp_path, "Sytrus", kind="Generators", folder="Fruity")
+    checker = FakeChecker(checks(*[OK] * 7))
+    checker.library = PluginLibrary(tmp_path)
+    window = status_window.StatusWindow(root, checker, dark=True)
+    shown = status_window.PluginList(window, checker.library)
+
+    def rows(parent=""):
+        return {shown.tree.item(i, "text"): rows(i) for i in shown.tree.get_children(parent)}
+    assert rows() == {"Effects (1)": {"Click removal (1)": {"RX 12 De-click": {}}},
+                      "Instruments (1)": {"Synthesizer (1)": {"Sytrus": {}}}}
+    add_plugin(tmp_path, "Zzz Unknown")
+    shown.rescan()
+    assert rows()["Effects (2)"]["Not sorted (1)"] == {"Zzz Unknown": {}}

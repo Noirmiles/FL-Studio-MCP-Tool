@@ -16,6 +16,7 @@ from pathlib import Path
 from typing import Optional
 
 from app.fl_client import FLClient, FLClientError
+from app.plugin_library import EFFECT, INSTRUMENT, PluginLibrary, database_dir
 
 OK, BAD, WAIT = "ok", "bad", "wait"     # green, red, grey
 SCRIPT_NAME = "device_fltune.py"
@@ -73,7 +74,7 @@ class System:
         return _processes()
 
     def fl_major(self, pid: int) -> Optional[int]:
-        path = _process_path(pid)
+        path = process_path(pid)
         return _file_major(path) if path else None
 
     def loopmidi_exe(self) -> Optional[Path]:
@@ -89,13 +90,14 @@ class Checker:
         # Short timeout: a healthy FL Studio answers in well under a second.
         self.client = client if client is not None else FLClient(timeout_s=2.0)
         self.system = system if system is not None else System()
+        self.library = PluginLibrary(database_dir(self.client.bridge_dir))
 
     def run(self) -> list[Check]:
         running = self.system.processes()
         port = self._port("loopmidi.exe" in running)
         script = self._script()
         fl, ports = self._fl(running, port.state == OK, script.state == OK)
-        return [self._loopmidi(running), port, script, fl, ports,
+        return [self._loopmidi(running), port, script, fl, ports, self._plugins(),
                 self._ai(running, fl.state == OK)]
 
     def close(self) -> None:
@@ -161,6 +163,14 @@ class Checker:
             ports = Check(ports_title, OK, "Set correctly")
         return Check(title, OK, f"{name} is answering"), ports
 
+    def _plugins(self) -> Check:
+        title = "Your plugins"
+        if not self.library.plugins():
+            return Check(title, WAIT, "No list yet. Open FL Studio once.")
+        counts = [(len(self.library.families(k)), k) for k in (EFFECT, INSTRUMENT)]
+        detail = ", ".join(f"{n} {kind}{'' if n == 1 else 's'}" for n, kind in counts)
+        return Check(title, OK, detail, "See list", "show_plugins")
+
     @staticmethod
     def _restart(title: str, name: str) -> Check:
         return Check(title, BAD, f"Restart {name} to load the new script")
@@ -224,7 +234,7 @@ def _processes() -> dict[str, int]:
         lib.CloseHandle(snapshot)
 
 
-def _process_path(pid: int) -> Optional[str]:
+def process_path(pid: int) -> Optional[str]:
     lib = _kernel32()
     handle = lib.OpenProcess(0x1000, False, pid)        # PROCESS_QUERY_LIMITED_INFORMATION
     if not handle:

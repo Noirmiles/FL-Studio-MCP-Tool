@@ -31,7 +31,7 @@ speak for the people they mention. Trust your ears.
 - The audio analysis records **everything playing on your default Windows
   output** for 4 to 16 seconds, including calls and videos. It is measured on
   your PC and then deleted. Make sure you're allowed to record what is playing.
-- Mixer settings, track names and measurements go to the AI app you connect.
+- Mixer settings, track and plugin names, and measurements go to the AI app you connect.
   That app's own privacy terms apply to them.
 
 ## Other software

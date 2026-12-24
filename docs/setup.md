@@ -60,12 +60,17 @@ your Start menu. Keep the window open for step 5.
 **FL Tune Support** shows a light for each part of the setup. Open it now and
 leave it open while you do the next steps:
 
-<img src="assets/status-window.png" alt="The FL Tune Support window. loopMIDI, the FLTune-Midi port, the FL Studio script and FL Studio have green lights. The AI app light is gray, with a Show me how button." width="420" />
+<img src="assets/status-window.png" alt="The FL Tune Support window. loopMIDI, the FLTune-Midi port, the FL Studio script, FL Studio and Your plugins have green lights. The AI app light is gray, with a Show me how button." width="420" />
 
 - **Green:** ready.
 - **Red:** needs fixing. Where there's a button, it fixes the problem or opens
   the right part of this guide.
 - **Gray:** waiting for another step, or not needed.
+
+**Your plugins** counts the plugins FL Studio knows about. Click **See list** to
+see them sorted by what they do. If one is missing, open **Options > Manage
+plugins** in FL Studio and click **Find installed plugins**, then press
+**Rescan** in the list.
 
 If your FL Studio keeps its user data in another folder, also copy
 `bridge\fl\device_fltune.py` to `Settings\Hardware\FLTune Support\` inside that
@@ -156,11 +161,21 @@ Open a project, save it, and ask your AI:
 - *"Is FL Studio connected?"*
 - *"What's on mixer track 1?"*
 - *"Turn track 1 down a little, then undo it."*
+- *"Which of my plugins can remove clicks?"*
 
 If the first one fails, the answer says what to fix. You can also open **FL Tune
 Support** from the Start menu and look for a red light.
 
+## Updating from an older version
+
+Download the new version, run `install.ps1` again as in step 3, and restart FL
+Studio. If the new version is in a different folder, repeat step 5 too.
+
 ## Troubleshooting
+
+**A plugin can't be added.** Don't minimize FL Studio, and close any message it
+is showing. If the plugin asks for a license or shows an error, open it by hand
+once in FL Studio first.
 
 **Script output shows no `[FLTune]` line.** Check that the file is at
 `Settings\Hardware\FLTune Support\device_fltune.py`, that `FLTune-Midi` is

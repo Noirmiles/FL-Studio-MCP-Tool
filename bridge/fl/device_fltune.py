@@ -34,6 +34,7 @@ modules without a fallback, and avoid syntax newer than 3.9.
 # FL Studio MIDI Scripting API modules (resolved at runtime by FL):
 import mixer       # type: ignore
 import plugins     # type: ignore
+import channels    # type: ignore
 import ui          # type: ignore
 import general     # type: ignore
 import transport   # type: ignore
@@ -53,7 +54,7 @@ except ImportError:         # FL 21: replaced by the small versions below
     json = None
 
 # Bump when an op changes, so the app can spot an outdated installed copy.
-SCRIPT_VERSION = 5
+SCRIPT_VERSION = 6
 
 # FL scripts run as exec()'d strings, so __file__ is undefined.
 BRIDGE_DIR = "" if _os is None else (
@@ -496,6 +497,18 @@ def _dispatch(req):
         return _transport_record(req)
     if op == "select_track":
         return _select_track(req)
+    if op == "get_all_plugins":
+        return _get_all_plugins(req)
+    if op == "get_channels":
+        return _get_channels(req)
+    if op == "focus_mixer":
+        return _focus_mixer(req)
+    if op == "open_picker":
+        return _open_picker(req)
+    if op == "set_effect_enabled":
+        return _set_effect_enabled(req)
+    if op == "mute_channel":
+        return _mute_channel(req)
     return {"status": "error", "message": "unknown op: %r" % op}
 
 
@@ -1198,3 +1211,147 @@ def _transport_record(req):
         except Exception as exc:  # noqa: BLE001
             return {"status": "error", "message": "transport.record failed: %s" % exc}
     return {"status": "ok"}
+
+
+# --- Adding plugins -----------------------------------------------------
+#
+# Scripts have no call that loads a plugin. They can open FL's plugin picker;
+# the app then picks from it (see app/plugin_adder.py). An effect goes to the
+# selected mixer track, but only if the mixer is FL's focused window.
+
+_MIXER_WINDOW = 0       # midi.widMixer
+_FPT_PLUGIN_PICKER = 67  # midi.FPT_F8
+_EFFECT_SLOTS = 10
+
+
+def _name(fn, *args):
+    """fn(*args) as text, or "" where there is nothing (or FL can't say)."""
+    try:
+        return str(fn(*args) or "")
+    except Exception:  # noqa: BLE001
+        return ""
+
+
+def _get_all_plugins(req):
+    """Every effect in the mixer: [track, slot, plugin name, name on the slot]."""
+    try:
+        count = mixer.trackCount()
+    except Exception as exc:  # noqa: BLE001
+        return {"status": "error", "message": "trackCount failed: %s" % exc}
+    found = []
+    for track in range(count):
+        for slot in range(_EFFECT_SLOTS):
+            name = _name(plugins.getPluginName, track, slot, 0)
+            if name:
+                found.append([track, slot, name, _name(plugins.getPluginName, track, slot, 1)])
+    return {"status": "ok", "plugins": found}
+
+
+def _get_channels(req):
+    """The channel rack: [channel name, plugin name]. Samplers have no plugin."""
+    try:
+        count = channels.channelCount()
+    except Exception as exc:  # noqa: BLE001
+        return {"status": "error", "message": "channelCount failed: %s" % exc}
+    return {"status": "ok", "channels": [
+        [_name(channels.getChannelName, i), _name(plugins.getPluginName, i)] for i in range(count)]}
+
+
+def _focus_mixer(req):
+    """Select a track and bring the mixer to the front inside FL."""
+    selected = _select_track(req)
+    if selected["status"] != "ok":
+        return selected
+    try:
+        ui.showWindow(_MIXER_WINDOW)
+        ui.setFocused(_MIXER_WINDOW)
+    except Exception as exc:  # noqa: BLE001
+        return {"status": "error", "message": "could not show the mixer: %s" % exc}
+    return {"status": "ok"}
+
+
+def _open_picker(req):
+    """Open the plugin picker, for effects on `track` or else for instruments."""
+    track = req.get("track")
+    if track is not None:
+        try:
+            ready = bool(ui.getFocused(_MIXER_WINDOW)) and mixer.trackNumber() == track
+        except Exception as exc:  # noqa: BLE001
+            return {"status": "error", "message": "could not check the mixer: %s" % exc}
+        if not ready:
+            return {"status": "error", "message": "mixer not focused"}
+    try:
+        if hasattr(ui, "showPicker"):
+            ui.showPicker(0, 0 if track is None else 1)
+        else:       # FL 21: the F8 key's command
+            transport.globalTransport(_FPT_PLUGIN_PICKER, 1)
+    except Exception as exc:  # noqa: BLE001
+        return {"status": "error", "message": "could not open the plugin picker: %s" % exc}
+    return {"status": "ok"}
+
+
+def _set_effect_enabled(req):
+    """Switch one effect on or off, like the light on its mixer slot."""
+    track, slot, on = req.get("track"), req.get("slot"), req.get("on")
+    if not isinstance(track, int) or not isinstance(slot, int) or track < 0 or slot < 0:
+        return {"status": "error", "message": "track and slot must be non-negative ints"}
+    if on not in (0, 1):
+        return {"status": "error", "message": "on must be 0 or 1"}
+    name = _name(plugins.getPluginName, track, slot, 0)
+    if not name:
+        return {"status": "error",
+                "message": "Plugin not valid: no plugin at track %d slot %d" % (track, slot)}
+    expect = req.get("expect_plugin")
+    if isinstance(expect, str) and expect and expect != name:
+        return {"status": "error",
+                "message": "plugin changed: expected %r at track %d slot %d, found %r"
+                           % (expect, track, slot, name)}
+    before = _effect_on(track, slot)
+    try:
+        if hasattr(mixer, "setPluginMuteState"):
+            mixer.setPluginMuteState(track, slot, on)
+        else:
+            general.processRECEvent(
+                mixer.getTrackPluginId(track, slot) + _REC_PLUG_MUTE, on, _REC_SET)
+    except Exception as exc:  # noqa: BLE001
+        return {"status": "error", "message": "could not switch the effect: %s" % exc}
+    return {"status": "ok", "before": before, "after": _effect_on(track, slot)}
+
+
+# FL 21 has no call for an effect's on/off light, but has an event for it.
+# Its number differs between versions, so ask FL; the fallback is FL 21's.
+try:
+    from midi import REC_Plug_Mute as _REC_PLUG_MUTE    # type: ignore
+except ImportError:
+    _REC_PLUG_MUTE = 0x20001F00
+_REC_GET = 2                                # midi.REC_GetValue
+_REC_SET = 1 | 1 << 4 | 1 << 6 | 1 << 7     # update value and control, store, mark as changed
+
+
+def _effect_on(track, slot):
+    """1.0 for on, 0.0 for off. FL calls this "mute", but 1 means on."""
+    if hasattr(mixer, "getPluginMuteState"):
+        return _read(mixer.getPluginMuteState, track, slot)
+    try:
+        event = mixer.getTrackPluginId(track, slot) + _REC_PLUG_MUTE
+    except Exception:  # noqa: BLE001
+        return None
+    return _read(general.processRECEvent, event, 0, _REC_GET)
+
+
+def _mute_channel(req):
+    """Mute or unmute one channel-rack channel, if it still has this name."""
+    index, on = req.get("channel"), req.get("on")
+    if not isinstance(index, int) or index < 0 or on not in (0, 1):
+        return {"status": "error", "message": "bad channel or on"}
+    name = _name(channels.getChannelName, index)
+    if name.split("#")[0].rstrip() != str(req.get("expect_name")).split("#")[0].rstrip():
+        return {"status": "error",
+                "message": "the channel rack changed: expected %r at position %d, found %r"
+                           % (req.get("expect_name"), index + 1, name)}
+    before = _read(channels.isChannelMuted, index)
+    try:
+        channels.muteChannel(index, on)
+    except Exception as exc:  # noqa: BLE001
+        return {"status": "error", "message": "muteChannel failed: %s" % exc}
+    return {"status": "ok", "before": before, "after": _read(channels.isChannelMuted, index)}

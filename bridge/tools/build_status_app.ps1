@@ -14,6 +14,7 @@ $work = Join-Path $bridge "build\status-app"
     --icon (Join-Path $bridge "app\data\fltune.ico") `
     --add-data "$(Join-Path $bridge 'fl\device_fltune.py');fl" `
     --add-data "$(Join-Path $bridge 'app\data\fltune.ico');app\data" `
+    --add-data "$(Join-Path $bridge 'app\data\plugin_jobs.json');app\data" `
     --distpath (Join-Path $bridge "dist") --workpath $work --specpath $work $entry
 if ($LASTEXITCODE -ne 0) { throw "The build failed (see above)." }
 Get-Item (Join-Path $bridge "dist\FL-Tune-Support.exe") | Select-Object FullName, Length

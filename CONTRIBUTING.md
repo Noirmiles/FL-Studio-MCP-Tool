@@ -22,6 +22,13 @@ Fruity Parametric EQ 2 on mixer track 1, start playback, and run:
 .\.venv\Scripts\python.exe tools\live_check.py --track 1 --send-to 2
 ```
 
+## Sort a plugin
+
+If a plugin is under the wrong job, or under "Not sorted", add a name pattern to
+`bridge/app/data/plugin_jobs.json`. `*` matches anything, and a pattern that
+starts with `!` excludes a name. `gear.json` in the same folder links classic
+gear to the plugins that copy it.
+
 ## Calibrate a plugin
 
 This is the easiest way to help. FL Studio only accepts values from 0 to 1;

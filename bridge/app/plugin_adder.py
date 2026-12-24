@@ -1,0 +1,285 @@
+"""Adds plugins to the open FL Studio project.
+
+FL Studio scripts can't load plugins, but they can open FL's plugin picker.
+This types into the picker by posting messages to its window, so the user's
+mouse, keyboard and active window are left alone.
+
+The picker only searches the plugins in the user's FL folders, and takes the
+closest name when nothing fits. So each add puts a copy of the plugin's entry
+there under a name nothing else has, and removes it afterwards.
+"""
+from __future__ import annotations
+
+import ctypes
+import logging
+import os
+import re
+import shutil
+import time
+from contextlib import contextmanager
+from ctypes import wintypes
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Iterator, Optional
+
+from app.fl_client import FLClient, FLClientError
+from app.plugin_library import FOLDERS, Plugin
+from app.status import process_path
+
+_log = logging.getLogger(__name__)
+
+TEMP_FOLDER = "FL Tune Support (temporary)"
+# Two spaces after the name: unique, invisible in the mixer, and plain enough
+# for FL 21, whose scripts can't read back a name with a no-break space.
+SUFFIX = "  "
+EFFECT_SLOTS = 10
+LOADING = "Fruity Wrapper"      # what FL calls a VST that hasn't finished loading
+LOAD_TIMEOUT_S = 45.0
+NOTHING_HAPPENED_S = 5.0
+SETTLE_S = 3.0          # FL shows placeholder names for a moment while a plugin loads
+_FL_EXES = ("fl64.exe", "fl.exe")
+
+
+class PluginAddError(Exception):
+    """Says what went wrong and what is in the project now."""
+
+
+@dataclass(frozen=True)
+class Added:
+    plugin_name: str            # as FL reports it
+    track: Optional[int] = None
+    slot: Optional[int] = None  # counted from 0
+    channel: Optional[int] = None
+
+
+class PickerWindow:
+    """FL Studio's windows, found by class name."""
+
+    _PICKER, _MESSAGE = "TPlugListForm", "TMsgForm"
+    _WM_KEYDOWN, _WM_KEYUP, _WM_CHAR = 0x100, 0x101, 0x102
+    ENTER, ESCAPE = 13, 27
+
+    def __init__(self) -> None:
+        self._user32 = u = ctypes.WinDLL("user32")
+        self._callback = ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
+        u.EnumWindows.argtypes = [self._callback, wintypes.LPARAM]
+        u.GetClassNameW.argtypes = [wintypes.HWND, wintypes.LPWSTR, ctypes.c_int]
+        u.GetWindowTextW.argtypes = [wintypes.HWND, wintypes.LPWSTR, ctypes.c_int]
+        u.GetWindowThreadProcessId.argtypes = [wintypes.HWND, ctypes.POINTER(wintypes.DWORD)]
+        u.IsWindowVisible.argtypes = [wintypes.HWND]
+        u.PostMessageW.argtypes = [wintypes.HWND, wintypes.UINT, wintypes.WPARAM, wintypes.LPARAM]
+
+    def _find(self, class_name: str) -> Optional[int]:
+        found: list[int] = []
+
+        def check(hwnd, _):
+            buf = ctypes.create_unicode_buffer(64)
+            self._user32.GetClassNameW(hwnd, buf, 64)
+            if buf.value == class_name and self._user32.IsWindowVisible(hwnd):
+                pid = wintypes.DWORD()
+                self._user32.GetWindowThreadProcessId(hwnd, ctypes.byref(pid))
+                if os.path.basename(process_path(pid.value) or "").lower() in _FL_EXES:
+                    found.append(hwnd)
+            return True
+
+        self._user32.EnumWindows(self._callback(check), 0)
+        return found[0] if found else None
+
+    def is_open(self) -> bool:
+        return self._find(self._PICKER) is not None
+
+    def message(self) -> Optional[str]:
+        """The title of a message FL is waiting on, if there is one."""
+        hwnd = self._find(self._MESSAGE)
+        if hwnd is None:
+            return None
+        buf = ctypes.create_unicode_buffer(200)
+        self._user32.GetWindowTextW(hwnd, buf, 200)
+        return buf.value or "message"
+
+    def type(self, text: str) -> None:
+        hwnd = self._find(self._PICKER)
+        for ch in text if hwnd else "":
+            self._user32.PostMessageW(hwnd, self._WM_CHAR, ord(ch), 1)
+            time.sleep(0.01)
+
+    def press(self, key: int) -> None:
+        hwnd = self._find(self._PICKER)
+        if hwnd:
+            self._user32.PostMessageW(hwnd, self._WM_KEYDOWN, key, 1)
+            self._user32.PostMessageW(hwnd, self._WM_KEYUP, key, 1 | 0b11 << 30)
+
+
+def clean_up(folder: Path, wait_s: float = 3.0) -> None:
+    """Remove our own entries, including any left by a crash.
+
+    FL can hold the file for a moment after loading it. Never raises: the
+    plugin is already in the project, and the next add tries again."""
+    end = time.monotonic() + wait_s
+    for path in folder.glob("*.fst"):
+        while True:
+            try:
+                path.unlink(missing_ok=True)
+                break
+            except OSError as exc:
+                if time.monotonic() > end:
+                    _log.warning("Could not remove %s: %s", path, exc)
+                    break
+                time.sleep(0.05)
+    try:
+        folder.rmdir()
+    except OSError:
+        pass        # gone already, or something else is in it
+
+
+@contextmanager
+def temporary_entry(database: Path, plugin: Plugin) -> Iterator[str]:
+    """List the plugin under a unique name for a moment; gives that name."""
+    folder = database / FOLDERS[plugin.kind] / TEMP_FOLDER
+    name = plugin.name + SUFFIX
+    clean_up(folder)
+    try:
+        try:
+            folder.mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(plugin.path, folder / f"{name}.fst")
+        except OSError as exc:
+            raise PluginAddError(f"Couldn't prepare FL Studio's plugin list: {exc}. "
+                                 "Nothing was added.") from exc
+        yield name
+    finally:
+        clean_up(folder)
+
+
+class PluginAdder:
+    def __init__(self, client: FLClient, database: Path, window: Optional[PickerWindow] = None,
+                 load_timeout_s: float = LOAD_TIMEOUT_S, pace: float = 1.0) -> None:
+        self._client, self._database = client, database
+        self._window = window if window is not None else PickerWindow()
+        self._load_timeout = load_timeout_s
+        self._pace = pace       # tests run with short waits
+
+    def add_effect(self, plugin: Plugin, track: int) -> Added:
+        before = {(e.track, e.slot): e for e in self._client.get_all_plugins()}
+        if sum(t == track for t, _ in before) >= EFFECT_SLOTS:
+            raise PluginAddError(f"Track {track} already has {EFFECT_SLOTS} effects, the most FL "
+                                 "Studio allows. Nothing was added.")
+
+        def new_effects():
+            return [e for e in self._client.get_all_plugins()
+                    if (e.track, e.slot) not in before
+                    or before[e.track, e.slot].plugin_name != e.plugin_name]
+
+        def right(e) -> bool:
+            return e.track == track and e.shown_name.strip() == plugin.name
+
+        for effect in self._pick(plugin, track, new_effects, right):
+            where = f"track {effect.track} slot {effect.slot + 1}"
+            if effect.plugin_name == LOADING:
+                raise PluginAddError(f"FL Studio couldn't finish loading {plugin.name}. Look at FL "
+                                     f"Studio for a message, then delete the empty plugin on {where}.")
+            if right(effect):
+                return Added(effect.plugin_name, track=track, slot=effect.slot)
+            state = "It is still on."
+            try:
+                self._client.set_effect_enabled(effect.track, effect.slot, False, effect.plugin_name)
+                state = "It was switched off."
+            except FLClientError:
+                pass
+            raise PluginAddError(f"FL Studio added {effect.plugin_name} on {where} instead of "
+                                 f"{plugin.name} on track {track}. {state} Delete it in the mixer.")
+        raise PluginAddError(self._nothing(plugin))
+
+    def add_instrument(self, plugin: Plugin) -> Added:
+        before = self._client.get_channels()
+
+        def new_channels():
+            now = self._client.get_channels()
+            return now[len(before):]
+
+        def right(c) -> bool:       # FL calls a second one "FLEX #2"
+            return re.sub(r"\s*#\d+$", "", c.name).strip() == plugin.name
+
+        for channel in self._pick(plugin, None, new_channels, right):
+            index = channel.index
+            if channel.plugin_name == LOADING:
+                raise PluginAddError(f"FL Studio couldn't finish loading {plugin.name}. Look at FL "
+                                     f"Studio for a message, then delete channel {index + 1}.")
+            if right(channel):
+                return Added(channel.plugin_name, channel=index)
+            raise PluginAddError(f"FL Studio added {channel.plugin_name or channel.name} to the channel "
+                                 f"rack instead of {plugin.name}. Delete channel {index + 1}.")
+        raise PluginAddError(self._nothing(plugin))
+
+    def _nothing(self, plugin: Plugin) -> str:
+        return (f"FL Studio didn't add {plugin.name}. Nothing was changed. Make sure FL Studio "
+                "isn't minimized or showing a message, then try again.")
+
+    def _pick(self, plugin: Plugin, track: Optional[int], look, right) -> list:
+        """Choose the plugin in the picker and wait. Gives what `look` finds,
+        as soon as it is `right` or has had time to become so."""
+        message = self._window.message()
+        if message:
+            raise PluginAddError(f"FL Studio is showing a message ({message}). Nothing was added. "
+                                 "Close it first.")
+        # A picker that is still closing would swallow the name.
+        if not self._until(lambda: not self._window.is_open(), 3):
+            raise PluginAddError("FL Studio's plugin picker is already open. Nothing was added. "
+                                 "Close it first.")
+        with temporary_entry(self._database, plugin) as name:
+            self._open(track)
+            if not self._until(self._window.is_open, 4):
+                raise PluginAddError(self._nothing(plugin))
+            time.sleep(0.15 * self._pace)
+            self._window.type(name)
+            time.sleep(0.25 * self._pace)
+            self._window.press(PickerWindow.ENTER)
+            return self._wait(look, right)
+
+    def _open(self, track: Optional[int]) -> None:
+        if track is None:
+            self._client.open_picker()
+            return
+        # A plugin window can take the focus back, and the effect would then
+        # land on that plugin's track. The script refuses until it is right.
+        for _ in range(20):
+            self._client.focus_mixer(track)
+            time.sleep(0.2 * self._pace)
+            try:
+                self._client.open_picker(track)
+                return
+            except FLClientError as exc:
+                if "mixer not focused" not in str(exc):
+                    raise
+        raise PluginAddError("FL Studio's mixer couldn't be brought to the front. Nothing was added. "
+                             "Make sure FL Studio isn't minimized or showing a message.")
+
+    def _wait(self, look, right) -> list:
+        start = time.monotonic()
+        appeared = None
+        found: list = []
+        while time.monotonic() - start < self._load_timeout:
+            time.sleep(0.15 * self._pace)
+            try:
+                found = look()
+            except FLClientError:
+                continue        # FL doesn't answer while it loads a big plugin
+            loading = any(f.plugin_name == LOADING for f in found)
+            if found and not loading:
+                appeared = appeared or time.monotonic()
+                if all(right(f) for f in found) or time.monotonic() - appeared > SETTLE_S * self._pace:
+                    break
+            if self._window.message():
+                break           # "There was a problem opening the plugin"
+            if not found and time.monotonic() - start > NOTHING_HAPPENED_S * self._pace:
+                break
+        if self._window.is_open():
+            self._window.press(PickerWindow.ESCAPE)
+        return found
+
+    def _until(self, ready, seconds: float) -> bool:
+        end = time.monotonic() + seconds * self._pace
+        while not ready():
+            if time.monotonic() > end:
+                return False
+            time.sleep(0.03)
+        return True

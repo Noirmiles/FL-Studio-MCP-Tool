@@ -11,7 +11,7 @@ from app.safety import SafetyLayer
 from tests.fixtures.fake_fl_modules import install_fakes, uninstall_fakes
 
 SCRIPT = Path(__file__).parent.parent / "fl" / "device_fltune.py"
-FL_MODULES = {"mixer", "plugins", "ui", "general", "transport", "device"}
+FL_MODULES = {"channels", "mixer", "plugins", "ui", "general", "transport", "device"}
 FL21_BUILT_INS = FL_MODULES | {"sys"}
 
 pytestmark = pytest.mark.skipif(sys.platform != "win32", reason="FL runs on Windows")

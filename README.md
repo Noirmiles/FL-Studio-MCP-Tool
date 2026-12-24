@@ -36,10 +36,13 @@ FL Studio mixer, with exact values and no mouse clicks.
 | *"Cut 3 dB at 250 Hz"* | Changes the plugin, then reads the value back |
 | *"Turn the vocal down a little and mute the pads"* | Changes volume, pan, mute, solo and sends |
 | *"Is my mix too bass-heavy?"* | Measures loudness, frequency balance, transients and stereo width |
-| *"Undo that"* | Puts the old values back |
+| *"What do I have that removes clicks?"* | Searches your own plugins by what they do |
+| *"Make the vocal clearer and get rid of the clicks"* | Picks from your plugins, adds them to the track and adjusts them |
+| *"Do I have anything like Chris Lord-Alge's gear?"* | Matches your plugins to the gear in the mixing notes |
+| *"Undo that"* | Puts the old values back, and switches added effects off |
 | *"How do people usually EQ an 808?"* | Searches the bundled mixing notes |
 
-It can't write melodies, load plugins or record.
+It can't write melodies, record or remove plugins.
 
 ## Required software
 
@@ -84,7 +87,7 @@ Something not working? Open **FL Tune Support** from the Start menu. Its lights
 show which part needs fixing, and how. The installer adds it for you, and it's also a
 [separate download](https://github.com/Noirmiles/fl-tune-support/releases/latest).
 
-<img src="docs/assets/status-window.png" alt="The FL Tune Support window. loopMIDI, the FLTune-Midi port, the FL Studio script and FL Studio have green lights. The AI app light is gray, with a Show me how button." width="420" />
+<img src="docs/assets/status-window.png" alt="The FL Tune Support window. loopMIDI, the FLTune-Midi port, the FL Studio script, FL Studio and Your plugins have green lights. The AI app light is gray, with a Show me how button." width="420" />
 
 > [!TIP]
 > Save your project before letting an AI change it.
@@ -114,16 +117,20 @@ The app has to support local MCP servers and run on the same PC as FL Studio.
 - **Hz and dB** work for Fruity Parametric EQ 2. Other plugins use values from 0
   to 1 until someone [calibrates them](CONTRIBUTING.md#calibrate-a-plugin).
 - **The AI can't hear your mix.** It only gets measurements, so trust your ears.
-- **Undo** covers everything except play and stop, until the server stops.
+- **Undo** covers everything except play and stop, until the server stops. FL
+  Studio doesn't let scripts remove plugins, so undo switches an added effect
+  off, or mutes an added instrument. Delete it yourself if you don't want it.
+- **Adding plugins** opens FL Studio's plugin picker for a few seconds. Leave
+  the mouse and keyboard alone until it closes, and don't minimize FL Studio.
 - **Recording:** the audio analysis records everything playing on your default
   Windows output for 4 to 16 seconds, measures it on your PC and deletes it.
-- **Privacy:** this project only sends mixer settings and measurements to the AI
-  app you connect.
+- **Privacy:** this project only sends mixer settings, plugin names and
+  measurements to the AI app you connect.
 
 ## Documentation
 
 - [Setup guide](docs/setup.md): step by step, with pictures and troubleshooting
-- [Server reference](bridge/README.md): all 12 tools and the settings
+- [Server reference](bridge/README.md): all 17 tools and the settings
 - [Changelog](CHANGELOG.md)
 
 ## Contributing

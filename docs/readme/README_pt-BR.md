@@ -25,6 +25,7 @@ Peça com suas próprias palavras. A IA lê o mixer, faz a mudança no FL Studio
 MCP é a forma padrão de os aplicativos de IA usarem outros programas. Este servidor os conecta ao mixer do FL Studio, com valores exatos e sem cliques.
 
 - Lê volume, pan, mute, solo, plugins, envios e ajustes de plugins
+- Procura nos seus plugins pela função e adiciona efeitos e instrumentos
 - Altera esses valores e os lê de novo para confirmar
 - Mede loudness, equilíbrio de frequências, transientes e largura estéreo
 - Desfaz as próprias mudanças
@@ -63,7 +64,7 @@ Depois pergunte: *"O FL Studio está conectado?"*
 
 ## Limites
 
-- Não escreve melodias, não carrega plugins e não grava.
+- Não escreve melodias, não grava e não remove plugins.
 - Hz e dB funcionam no Fruity Parametric EQ 2. Os outros plugins usam valores de 0 a 1.
 - No FL Studio 21, os envios podem ser ligados e desligados, mas o nível não pode ser ajustado.
 - Só foi testado com o Claude Code. O ChatGPT no navegador ainda não consegue se conectar.

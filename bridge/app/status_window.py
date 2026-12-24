@@ -14,10 +14,11 @@ import threading
 import tkinter as tk
 import webbrowser
 from pathlib import Path
-from tkinter import messagebox
+from tkinter import messagebox, ttk
 from typing import Callable, Optional
 
 from app import status
+from app.plugin_library import EFFECT, INSTRUMENT, PluginLibrary
 from app.status import BAD, OK, Check, Checker
 
 CHECK_EVERY_S = 5
@@ -137,10 +138,10 @@ class StatusWindow:
         body = tk.Frame(root, bg=c["bg"], width=px(WIDTH))
         body.pack(fill="x")
         tk.Frame(body, bg=c["bg"], width=px(WIDTH), height=0).pack()
-        self.rows = [Row(self, body) for _ in range(6)]
+        self.rows = [Row(self, body) for _ in range(7)]
         self.show([Check(t, status.WAIT, "Checking...") for t in (
             "loopMIDI", "FLTune-Midi port", "FL Studio script", "FL Studio",
-            "FL 21 port numbers", "AI app")], "Checking...")
+            "FL 21 port numbers", "Your plugins", "AI app")], "Checking...")
         tk.Frame(root, bg=c["line"], height=1).pack(fill="x")
         foot = tk.Frame(root, bg=c["bg"], padx=px(16), pady=px(10))
         foot.pack(fill="x")
@@ -189,6 +190,8 @@ class StatusWindow:
                 exe = self._checker.system.loopmidi_exe()
                 if exe:
                     os.startfile(exe)
+            elif action == "show_plugins":
+                PluginList(self, self._checker.library)
             elif action == "install_script":
                 status.install_script(self._checker.client.bridge_dir)
                 messagebox.showinfo("FL Tune Support", "The FL Studio script is installed.\n\n"
@@ -204,6 +207,58 @@ class StatusWindow:
             self.root.after_cancel(self._timer)
         self.watcher.stop()
         self.root.destroy()
+
+
+class PluginList:
+    """The user's plugins, sorted by what they are for."""
+
+    HINT = ("Missing a plugin? In FL Studio's Plugin Manager, click Find installed plugins.\n"
+            "Then press Rescan.")
+
+    def __init__(self, window: StatusWindow, library: PluginLibrary) -> None:
+        self._library = library
+        c, px = window.colors, window.px
+        self.top = top = tk.Toplevel(window.root, bg=c["bg"])
+        top.title("Your plugins")
+        top.geometry(f"{px(520)}x{px(560)}")
+        style = ttk.Style(top)
+        style.theme_use("clam")     # the Windows theme ignores these colors
+        style.configure("Plugins.Treeview", background=c["bg"], fieldbackground=c["bg"],
+                        foreground=c["text"], borderwidth=0, font=(FONT, 10), rowheight=px(24))
+        style.configure("Plugins.Treeview.Heading", background=c["button"], foreground=c["text"],
+                        font=(FONT, 9), relief="flat")
+        foot = tk.Frame(top, bg=c["bg"], padx=px(16), pady=px(10))
+        foot.pack(side="bottom", fill="x")
+        tk.Label(foot, text=self.HINT, bg=c["bg"], fg=c["soft"], font=(FONT, 9),
+                 justify="left").pack(side="left")
+        window.make_button(foot, "Rescan", self.rescan).pack(side="right")
+        body = tk.Frame(top, bg=c["bg"])
+        body.pack(fill="both", expand=True)
+        self.tree = ttk.Treeview(body, columns=("vendor",), style="Plugins.Treeview")
+        self.tree.heading("#0", text="Plugin", anchor="w")
+        self.tree.heading("vendor", text="Made by", anchor="w")
+        self.tree.column("vendor", width=px(150), stretch=False)
+        bar = ttk.Scrollbar(body, command=self.tree.yview)
+        self.tree.configure(yscrollcommand=bar.set)
+        bar.pack(side="right", fill="y")
+        self.tree.pack(fill="both", expand=True)
+        self.fill()
+
+    def rescan(self) -> None:
+        self._library.rescan()
+        self.fill()
+
+    def fill(self) -> None:
+        self.tree.delete(*self.tree.get_children())
+        for kind, title in ((EFFECT, "Effects"), (INSTRUMENT, "Instruments")):
+            plugins = self._library.families(kind)
+            top = self.tree.insert("", "end", text=f"{title} ({len(plugins)})", open=True)
+            for job, count in self._library.job_counts(kind).items():
+                label = job[0].upper() + job[1:]
+                parent = self.tree.insert(top, "end", text=f"{label} ({count})")
+                for p in plugins:
+                    if job in p.jobs or (job == "not sorted" and not p.jobs):
+                        self.tree.insert(parent, "end", text=p.family, values=(p.vendor,))
 
 
 def main() -> None:

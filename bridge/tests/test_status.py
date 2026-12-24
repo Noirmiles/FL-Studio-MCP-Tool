@@ -7,6 +7,7 @@ import pytest
 from app import status
 from app.fl_client import FLClientError
 from app.status import BAD, OK, WAIT, Checker
+from tests.fake_plugin_database import add_plugin
 
 LATEST = status.script_version(status.bundled_script())
 ALL = {"loopmidi.exe": 1, "fl64.exe": 2, "fltune-mcp.exe": 3}
@@ -47,8 +48,9 @@ class FakeSystem:
 
 @pytest.fixture
 def folder(tmp_path):
-    path = tmp_path / "Hardware" / "FLTune Support"
-    path.parent.mkdir()
+    path = tmp_path / "Settings" / "Hardware" / "FLTune Support"
+    path.parent.mkdir(parents=True)
+    add_plugin(tmp_path / "Presets" / "Plugin database", "RX 12 De-click")
     status.install_script(path)
     return path
 
@@ -64,7 +66,7 @@ def without(*names):
 
 def test_everything_ready(folder):
     checks = run(folder)
-    assert [c.state for c in checks] == [OK, OK, OK, OK, WAIT, OK]
+    assert [c.state for c in checks] == [OK, OK, OK, OK, WAIT, OK, OK]
     assert checks[3].detail == "FL Studio 2026 is answering"
     assert checks[4].detail == "Not needed for FL Studio 2026"
     assert status.summary(checks) == "Ready to mix"
@@ -72,7 +74,7 @@ def test_everything_ready(folder):
 
 def test_no_ai_app_is_not_a_fault(folder):
     checks = run(folder, running=without("fltune-mcp.exe"))
-    assert (checks[5].state, checks[5].action) == (WAIT, "help_ai")
+    assert (checks[6].state, checks[6].action) == (WAIT, "help_ai")
     assert status.summary(checks) == "Ready. Now open your AI app."
 
 
@@ -133,7 +135,7 @@ def test_not_answering(folder):
 
 def test_fl_21_answering(folder):
     checks = run(folder, FakeClient(folder, over_midi=True), major=21)
-    assert [c.state for c in checks] == [OK] * 6
+    assert [c.state for c in checks] == [OK] * 7
 
 
 def test_names():
@@ -145,6 +147,15 @@ def test_names():
 @pytest.mark.skipif(sys.platform != "win32", reason="Windows only")
 def test_windows_lookups():
     assert os.getpid() in status._processes().values() or len(status._processes()) > 5
-    assert status._process_path(os.getpid()).lower().endswith(".exe")
+    assert status.process_path(os.getpid()).lower().endswith(".exe")
     assert status._file_major(os.path.expandvars(r"%SystemRoot%\System32\notepad.exe")) >= 6
     assert status._file_major(__file__) is None
+
+
+def test_plugins_are_counted_and_a_missing_list_is_not_a_fault(folder):
+    row = run(folder)[5]
+    assert (row.state, row.detail, row.action) == (OK, "1 effect, 0 instruments", "show_plugins")
+    list_dir = folder.parents[2] / "Presets" / "Plugin database"
+    list_dir.rename(folder / "moved")
+    row = run(folder)[5]
+    assert (row.state, row.action) == (WAIT, "")

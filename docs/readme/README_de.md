@@ -25,6 +25,7 @@ Frag einfach in deinen Worten. Die KI liest den Mixer, macht die Änderung in FL
 MCP ist der Standard, mit dem KI-Apps andere Programme nutzen. Dieser Server verbindet sie mit dem Mixer von FL Studio, mit exakten Werten und ohne Mausklicks.
 
 - Liest Lautstärke, Panorama, Mute, Solo, Plugins, Sends und Plugin-Einstellungen
+- Sucht in deinen Plugins nach Aufgabe und fügt Effekte und Instrumente hinzu
 - Ändert diese Werte und liest sie zur Kontrolle erneut
 - Misst Lautheit, Frequenzbalance, Transienten und Stereobreite
 - Macht eigene Änderungen rückgängig
@@ -63,7 +64,7 @@ Frag dann: *„Ist FL Studio verbunden?“*
 
 ## Grenzen
 
-- Es kann keine Melodien schreiben, keine Plugins laden und nicht aufnehmen.
+- Es kann keine Melodien schreiben, nicht aufnehmen und keine Plugins entfernen.
 - Hz und dB funktionieren mit Fruity Parametric EQ 2. Andere Plugins nutzen Werte von 0 bis 1.
 - In FL Studio 21 lassen sich Sends ein- und ausschalten, ihr Pegel aber nicht einstellen.
 - Bisher nur mit Claude Code getestet. ChatGPT im Browser kann sich noch nicht verbinden.

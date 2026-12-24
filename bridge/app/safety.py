@@ -15,8 +15,11 @@ MAX_ENTRIES writes in memory and is deliberately not saved to disk: values
 recorded against one project must not be replayed into another after a
 restart.
 
-Not undoable: load_plugin (a manual step), transport, step_param, and any
-write whose `before` FL couldn't report (an older control surface script).
+An added plugin can't be removed by a script, so undoing one switches the
+effect off or mutes the instrument's channel, and says so.
+
+Not undoable: transport, step_param, and any write whose `before` FL
+couldn't report (an older control surface script).
 
 Modelled on safety.py from flstudio-mcp
 (https://github.com/rosasynthesiz/flstudio-mcp), used under the MIT License:
@@ -73,6 +76,13 @@ _TARGET_TOLERANCE_ABS = 0.5
 # A restored param counts as back in place when FL reads it within this of
 # the recorded value (normalized 0..1).
 _RESTORE_TOLERANCE = 0.005
+
+# FL can't remove a plugin from a script, so undo leaves something to delete.
+_LEFT_BEHIND = {
+    "add_effect": "The effect was switched off, not removed. Delete it in the mixer if you don't want it.",
+    "add_instrument": "The instrument's channel was muted, not removed. Delete it in the channel rack "
+                      "if you don't want it.",
+}
 
 # Two values closer than this are "no change" and not worth an undo step.
 _NOOP_EPSILON = 1e-6
@@ -138,6 +148,7 @@ class UndoResult:
     label: str                 # what was undone; "" when there was nothing
     restored: int = 0          # writes put back
     problems: list[str] = field(default_factory=list)
+    notes: list[str] = field(default_factory=list)   # what the user may want to finish by hand
 
     @property
     def ok(self) -> bool:
@@ -347,6 +358,25 @@ class SafetyLayer:
             f"send level {src} → {dst}",
         )
 
+    # --- plugins ---------------------------------------------------------
+
+    def set_effect_enabled(self, track: int, slot: int, on: bool, plugin_name: str) -> WriteEcho:
+        echo = self._client.set_effect_enabled(track, slot, on, plugin_name)
+        self._record(
+            "set_effect_enabled", {"track": track, "slot": slot, "plugin_name": plugin_name},
+            float(bool(on)), echo,
+            f"{plugin_name} {'on' if on else 'off'} (track {track} slot {slot + 1})",
+        )
+        return echo
+
+    def record_added_effect(self, track: int, slot: int, plugin_name: str) -> None:
+        self._log.append({"op": "add_effect", "track": track, "slot": slot, "plugin_name": plugin_name},
+                         label=f"added {plugin_name} (track {track} slot {slot + 1})")
+
+    def record_added_instrument(self, channel: int, channel_name: str) -> None:
+        self._log.append({"op": "add_instrument", "channel": channel, "channel_name": channel_name},
+                         label=f"added {channel_name.strip()} (channel {channel + 1})")
+
     # --- undo ------------------------------------------------------------
 
     def undo_last(self) -> UndoResult:
@@ -357,6 +387,7 @@ class SafetyLayer:
             return UndoResult(label="")
         restored = 0
         problems: list[str] = []
+        notes: list[str] = []
         for entry in entries:
             try:
                 n, issues = self._restore(entry)
@@ -365,7 +396,9 @@ class SafetyLayer:
                 continue
             restored += n
             problems.extend(issues)
-        return UndoResult(label=entries[0]["label"], restored=restored, problems=problems)
+            if entry["op"] in _LEFT_BEHIND and n:
+                notes.append(_LEFT_BEHIND[entry["op"]])
+        return UndoResult(label=entries[0]["label"], restored=restored, problems=problems, notes=notes)
 
     def _restore(self, entry: dict) -> tuple[int, list[str]]:
         """Replay one entry's `before` values straight through the client
@@ -390,8 +423,16 @@ class SafetyLayer:
                         f"param [{index}] reads {r.value:.3f} after restoring {before:.3f}"
                     )
             return len(writes) - len(issues), issues
+        if op == "add_effect":
+            self._client.set_effect_enabled(entry["track"], entry["slot"], False, entry["plugin_name"])
+            return 1, []
+        if op == "add_instrument":
+            self._client.mute_channel(entry["channel"], True, entry["channel_name"])
+            return 1, []
         before = entry["before"]
-        if op == "set_track_volume":
+        if op == "set_effect_enabled":
+            self._client.set_effect_enabled(entry["track"], entry["slot"], bool(before), entry["plugin_name"])
+        elif op == "set_track_volume":
             self._client.set_track_volume(entry["track"], before)
         elif op == "set_track_pan":
             self._client.set_track_pan(entry["track"], before)

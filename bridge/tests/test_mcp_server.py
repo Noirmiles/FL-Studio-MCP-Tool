@@ -13,13 +13,17 @@ from mcp import Client, StdioServerParameters
 
 from app import mcp_server
 from app.fl_client import FLClient
+from app.plugin_adder import PluginAdder
+from app.plugin_library import PluginLibrary
 from tests.fake_fl_filesystem import FakeFLFilesystem
+from tests.fake_plugin_database import FakePicker, add_plugin
 from tests.fixtures.fake_fl_modules import install_fakes, uninstall_fakes
 
 TOOLS = {
     "fl_status", "get_mixer", "get_track", "get_plugin_params", "set_plugin_params",
     "set_track", "set_send", "transport", "analyze_audio", "recent_changes",
-    "undo_last", "search_mix_notes",
+    "undo_last", "search_mix_notes", "find_plugins", "engineer_gear", "add_effect",
+    "add_instrument", "set_effect_enabled",
 }
 
 
@@ -288,3 +292,91 @@ def test_set_track_waits_until_fl_reports_the_mute(call):
     assert call("set_track", track=1, muted=True)["after"]["muted"] is True
     call("undo_last")
     assert not mixer()._muted
+
+
+# --- plugins ---
+
+@pytest.fixture
+def studio(tmp_path, fl):
+    """The tools, with a plugin list and a fake picker."""
+    database, bridge = tmp_path / "db", tmp_path / "bridge"
+    bridge.mkdir()
+    for name in ("RX 12 De-click", "CLA-76 Mono", "CLA-76 Stereo"):
+        add_plugin(database, name, vendor="Someone")
+    add_plugin(database, "FLEX", kind="Generators", folder="Fruity")
+    with FakeFLFilesystem(bridge, lambda req: fl._dispatch(req)):
+        client = FLClient(bridge_dir=bridge, timeout_s=2.0)
+        yield Caller(mcp_server.build_server(
+            client, require_wake=False, library=PluginLibrary(database),
+            adder=PluginAdder(client, database, FakePicker(database), load_timeout_s=0.6, pace=0.05)))
+
+
+def test_find_plugins(studio):
+    out = studio("find_plugins", query="keyboard clicks")
+    assert out["plugins"] == [{"name": "RX 12 De-click", "for": ["click removal"], "vendor": "Someone"}]
+    assert "click removal" in out["jobs_to_search"]
+    overview = studio("find_plugins")
+    assert overview["installed"] == 2 and overview["by_job"]["compressor"] == 1
+    assert "Andrew Scheps" in studio("find_plugins", query="compressor")["plugins"][0]["in_notes_about"]
+
+
+def test_find_plugins_without_a_list(call):
+    assert "Plugin Manager" in call.error("find_plugins", query="reverb")
+
+
+def test_engineer_gear(studio):
+    gear = {g["gear"]: g for g in studio("engineer_gear", engineer="Scheps")["gear"]}
+    assert gear["UREI 1176"]["you_have"] == ["CLA-76 Stereo"]
+    assert "There are notes about" in studio.error("engineer_gear", engineer="Nobody")
+
+
+def test_add_effect_and_undo(studio):
+    out = studio("add_effect", track=5, plugin="cla-76")
+    assert (out["added"], out["slot"]) == ("CLA-76 Stereo", 1)
+    undone = studio("undo_last")
+    assert undone["ok"] and "switched off, not removed" in undone["notes"][0]
+    assert mixer().getPluginMuteState(5, 0) == 0
+
+
+def test_undoing_an_added_effect_spares_a_plugin_that_replaced_it(studio):
+    studio("add_effect", track=5, plugin="CLA-76 Stereo")
+    sys.modules["plugins"]._chains[5][0] = ("Something Else", 3)
+    undone = studio("undo_last")
+    assert not undone["ok"] and undone["notes"] == []
+    assert mixer().getPluginMuteState(5, 0) == 1
+
+
+def test_add_effect_refuses_unknown_names_and_tracks(studio):
+    message = studio.error("add_effect", track=5, plugin="CLA 76")
+    assert "no effect named" in message and "CLA-76 Stereo" in message
+    assert "no mixer track 999" in studio.error("add_effect", track=999, plugin="RX 12 De-click")
+    assert 5 not in sys.modules["plugins"]._chains
+
+
+def test_add_instrument_and_undo(studio):
+    assert studio("add_instrument", plugin="FLEX") == {"added": "FLEX", "channel": 3}
+    assert "muted, not removed" in studio("undo_last")["notes"][0]
+    assert sys.modules["channels"].muted == {2}
+
+
+def test_set_effect_enabled_and_undo(call):
+    assert call("set_effect_enabled", track=3, slot=3, plugin="bx_glue", enabled=False) == {
+        "plugin": "bx_glue", "was_enabled": True, "enabled": False}
+    assert mixer().getPluginMuteState(3, 2) == 0
+    assert call("undo_last")["ok"] and mixer().getPluginMuteState(3, 2) == 1
+    assert "holds bx_glue" in call.error("set_effect_enabled", track=3, slot=3, plugin="Other", enabled=False)
+
+
+def test_an_effect_that_is_slow_to_switch_is_retried(call, monkeypatch):
+    kind, tries = type(mixer()), []
+    real = kind.setPluginMuteState
+    monkeypatch.setattr(kind, "setPluginMuteState", lambda *a: tries.append(1) or (len(tries) > 2 and real(*a)))
+    out = call("set_effect_enabled", track=3, slot=3, plugin="bx_glue", enabled=False)
+    assert out["was_enabled"] and not out["enabled"] and len(tries) == 3
+
+
+def test_an_effect_that_will_not_switch_is_an_error(call, monkeypatch):
+    monkeypatch.setattr(type(mixer()), "setPluginMuteState", lambda *a: None)
+    monkeypatch.setattr("app.fl_client.time.sleep", lambda s: None)
+    assert "didn't switch" in call.error("set_effect_enabled", track=3, slot=3, plugin="bx_glue", enabled=False)
+    assert call("undo_last")["undone"] is None

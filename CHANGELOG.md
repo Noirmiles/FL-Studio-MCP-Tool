@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.2.0 (not released yet)
+
+- Finds your plugins and sorts them by what they do, with a list and a Rescan
+  button in the status window.
+- Matches your plugins to the gear engineers use in the mixing notes.
+- Adds effects and instruments, and switches effects on and off.
+- Undo switches an added effect off, or mutes an added instrument.
+
+After updating, run `install.ps1` again and restart FL Studio.
+
 ## 0.1.0 (2026-12-23)
 
 First public version.

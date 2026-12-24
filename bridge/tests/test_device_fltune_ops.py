@@ -380,3 +380,58 @@ def test_get_info(fl):
     assert fl._dispatch({"op": "get_info"}) == {
         "status": "ok", "script_version": fl.SCRIPT_VERSION, "api_version": 40,
         "send_levels": True}
+
+
+# --- adding plugins ---
+
+def test_picker_needs_the_mixer_in_front_on_the_right_track(fl):
+    ui = sys.modules["ui"]
+    refused = {"status": "error", "message": "mixer not focused"}
+    assert fl._dispatch({"op": "open_picker", "track": 7}) == refused and ui.picker is None
+    assert fl._dispatch({"op": "focus_mixer", "track": 7}) == {"status": "ok"}
+    assert fl._dispatch({"op": "open_picker", "track": 6}) == refused
+    assert fl._dispatch({"op": "open_picker", "track": 7}) == {"status": "ok"} and ui.picker == 1
+
+
+def test_picker_for_instruments(fl):
+    assert fl._dispatch({"op": "open_picker"}) == {"status": "ok"}
+    assert sys.modules["ui"].picker == 0
+
+
+def test_picker_in_fl_21_uses_the_f8_command(fl, monkeypatch):
+    pressed = []
+    monkeypatch.delattr(type(sys.modules["ui"]), "showPicker")
+    monkeypatch.setattr(sys.modules["transport"], "globalTransport", lambda *a: pressed.append(a), raising=False)
+    assert fl._dispatch({"op": "open_picker"}) == {"status": "ok"}
+    assert pressed == [(67, 1)]
+
+
+def test_get_all_plugins_and_channels(fl):
+    found = fl._dispatch({"op": "get_all_plugins"})["plugins"]
+    assert [3, 2, "bx_glue", "bx_glue"] in found
+    sys.modules["plugins"]._channel_plugins[1] = "FLEX"
+    assert fl._dispatch({"op": "get_channels"})["channels"] == [["Kick", ""], ["Clap", "FLEX"]]
+
+
+def test_set_effect_enabled_checks_the_plugin(fl):
+    req = {"op": "set_effect_enabled", "track": 3, "slot": 2, "on": 0}
+    assert "plugin changed" in fl._dispatch(dict(req, expect_plugin="Other"))["message"]
+    assert "Plugin not valid" in fl._dispatch(dict(req, slot=5))["message"]
+    assert "0 or 1" in fl._dispatch(dict(req, on=2))["message"]
+    assert fl._dispatch(dict(req, expect_plugin="bx_glue")) == {"status": "ok", "before": 1.0, "after": 0.0}
+
+
+def test_set_effect_enabled_in_fl_21(fl, monkeypatch):
+    kind = type(sys.modules["mixer"])
+    monkeypatch.delattr(kind, "setPluginMuteState")
+    monkeypatch.delattr(kind, "getPluginMuteState")
+    req = {"op": "set_effect_enabled", "track": 3, "slot": 2}
+    assert fl._dispatch(dict(req, on=0)) == {"status": "ok", "before": 1.0, "after": 0.0}
+    assert sys.modules["mixer"]._effects_off == {(3, 2)}
+    assert fl._dispatch(dict(req, on=1)) == {"status": "ok", "before": 0.0, "after": 1.0}
+
+
+def test_mute_channel_checks_the_name(fl):
+    req = {"op": "mute_channel", "channel": 1, "on": 1}
+    assert "changed" in fl._dispatch(dict(req, expect_name="Kick"))["message"]
+    assert fl._dispatch(dict(req, expect_name="Clap  #2")) == {"status": "ok", "before": 0.0, "after": 1.0}
