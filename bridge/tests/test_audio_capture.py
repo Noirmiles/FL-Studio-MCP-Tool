@@ -102,10 +102,3 @@ def test_capture_raises_when_pyaudiowpatch_missing():
         assert "PyAudioWPatch" in str(exc.value) or "not installed" in str(exc.value).lower()
     if real is not None:
         sys.modules["pyaudiowpatch"] = real
-
-
-def test_estimate_capture_duration_safely():
-    from app.audio.capture import estimate_capture_duration_safely
-    assert estimate_capture_duration_safely(0.5) == 4.0
-    assert estimate_capture_duration_safely(8.0) == 8.0
-    assert estimate_capture_duration_safely(20.0) == 16.0

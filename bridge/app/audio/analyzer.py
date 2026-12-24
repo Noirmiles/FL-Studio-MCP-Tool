@@ -1,9 +1,8 @@
 """Audio analyzer for FLTune Support.
 
 Reads a WAV file (produced by capture.py) and emits a structured JSON
-dict describing the audio in mix-relevant terms.  The dict gets passed
-to the LLM via plugin_context['audio_analysis'] so the model can
-propose mixing moves grounded in real measurements.
+dict describing the audio in mix-relevant terms, so an AI can base mixing
+moves on real measurements.
 
 Schema v1 - frozen.  Adding fields is allowed; renaming/removing isn't.
 """

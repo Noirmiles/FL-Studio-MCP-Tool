@@ -4,8 +4,7 @@ Records N seconds of system audio output from the default WASAPI
 loopback device: everything playing on the default output, not only FL
 Studio.  Output is a 16-bit stereo WAV at the device's own sample rate.
 
-Used by the chat's 'Analyze' button: capture -> analyzer -> structured
-JSON -> LLM proposes mix moves.
+Used by the MCP server's analyze_audio tool.
 
 API:
     capture_loopback(duration_s=8, device_index=None) -> Path
@@ -120,10 +119,3 @@ def capture_loopback(
         return Path(output_path)
     finally:
         p.terminate()
-
-
-def estimate_capture_duration_safely(duration_s: float) -> float:
-    """Clamp the capture duration to a safe range [4, 16]s.  The UI may
-    expose a slider in the future; for now we cap to avoid runaway
-    captures and stupid-short ones."""
-    return max(4.0, min(16.0, duration_s))

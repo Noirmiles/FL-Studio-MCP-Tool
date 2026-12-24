@@ -181,28 +181,6 @@ class CurveSet:
             )
         return curve.to_norm(write.target * mult)
 
-    def annotate_context(self, ctx):
-        """Tag every param in a chat context that has a curve with its
-        `unit` and `range`, so the model knows where real units are
-        accepted. Walks nested dicts/lists; returns ctx."""
-        def walk(node):
-            if isinstance(node, dict):
-                name, params = node.get("plugin_name"), node.get("params")
-                if isinstance(name, str) and isinstance(params, list):
-                    for p in params:
-                        if isinstance(p, dict):
-                            curve = self.find(name, str(p.get("name", "")))
-                            if curve is not None:
-                                p["unit"] = curve.unit
-                                p["range"] = [round(curve.low, 3), round(curve.high, 3)]
-                for v in node.values():
-                    walk(v)
-            elif isinstance(node, list):
-                for v in node:
-                    walk(v)
-        walk(ctx)
-        return ctx
-
 
 _default: Optional[CurveSet] = None
 

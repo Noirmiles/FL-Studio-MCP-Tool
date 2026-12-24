@@ -7,7 +7,6 @@ from pathlib import Path
 
 import pytest
 
-from app.chat_shared import parse_action_dict
 from app.curves import Curve, CurveSet, Physical, default_curves, param_key, parse_display
 from app.fl_client import FLClient
 from app.safety import SafetyLayer
@@ -145,20 +144,6 @@ def test_to_norm_converts_units_and_explains_failures():
         curves.to_norm(EQ2, "Band 1 width", Physical(50, "%"))
 
 
-def test_annotate_context_tags_only_params_with_curves():
-    ctx = {"track": 4, "chain": [{"slot": 0, "plugin_name": EQ2, "params": [
-        {"index": 7, "name": "Band 1 freq", "value": 0.3},
-        {"index": 14, "name": "Band 1 width", "value": 0.5},
-    ]}]}
-    default_curves().annotate_context(ctx)
-    freq, width = ctx["chain"][0]["params"]
-    assert freq["unit"] == "Hz" and freq["range"] == [20.0, 20000.0]
-    assert "unit" not in width
-    assert default_curves().annotate_context(None) is None
-
-
-# ---- Real-unit writes through the safety layer -----------------------------
-
 def test_real_unit_write_lands_on_target_and_reads_back(eq2):
     batch = eq2.set_params(
         [(7, Physical(250, "Hz")), (0, Physical(-6, "dB")), (14, 0.4)],
@@ -208,36 +193,6 @@ def test_settled_read_back_replaces_the_same_tick_display(eq2):
 
 
 # ---- Model output ----------------------------------------------------------
-
-def _parse(action):
-    return parse_action_dict(
-        {"action": "propose_suggestion", "suggestion": {"title": "t", "actions": [action]}},
-        owned_plugin_lookup={}, suggest_alternatives=lambda name, n: [],
-    ).suggestion.actions[0]
-
-
-def test_parser_keeps_real_unit_targets_unclamped():
-    a = _parse({"op": "set_param", "track": 4, "slot": 0, "param_index": 7,
-                "target": 250, "unit": "Hz"})
-    assert (a.target, a.unit, a.value) == (250.0, "Hz", None)
-
-
-def test_parser_treats_out_of_range_value_with_unit_as_a_target():
-    a = _parse({"op": "set_param", "track": 4, "slot": 0, "param_index": 7,
-                "value": 250, "unit": "Hz"})
-    assert (a.target, a.unit, a.value) == (250.0, "Hz", None)
-
-
-def test_parser_leaves_normalized_writes_alone():
-    a = _parse({"op": "set_param", "track": 4, "slot": 0, "param_index": 7, "value": 0.4})
-    assert (a.target, a.unit, a.value) == (None, None, 0.4)
-    b = _parse({"op": "set_param", "track": 4, "slot": 0, "param_index": 7, "value": 250})
-    assert (b.target, b.value) == (None, 0.5)          # old clamp still applies
-    c = _parse({"op": "set_track_volume", "track": 4, "value": 0.8, "unit": "dB", "target": -3})
-    assert (c.target, c.unit, c.value) == (None, None, 0.8)
-
-
-# ---- Calibration tool ------------------------------------------------------
 
 def test_calibrate_measures_curves_and_restores_settings(fl, tmp_path):
     from tools.calibrate import calibrate
