@@ -1,45 +1,51 @@
-# FLTune Support — Bridge
+# FL Tune Support: the MCP server
 
-A PySide6 desktop app that reads and writes FL Studio mixer/plugin state
-through a control-surface script (`fl/device_fltune.py`), and uses a
-local LLM (Ollama) or OpenAI to suggest mix moves. Requests go over
-file IPC woken by a MIDI message (see `fl/INSTALL.md`, "How the bridge
-works").
+`app/mcp_server.py` gives AI tools exact control of the FL Studio mixer through
+a control-surface script (`fl/device_fltune.py`). It has no chat of its own: you
+use it from Claude or another MCP client.
 
 ## Setup
 
-```bash
-cd bridge
-python -m venv .venv
-.venv\Scripts\activate
-pip install -r requirements.txt
+Follow the [setup guide](fl/INSTALL.md) first.
+
+## Use it from Claude (MCP server)
+
+**Claude Code:** run this from the `bridge` folder:
+
+```powershell
+claude mcp add --scope user fltune -- "$PWD\.venv\Scripts\fltune-mcp.exe"
 ```
 
-## Run the app
+**Claude Desktop and other MCP clients:** add this to the client's MCP settings,
+with your own path to the `bridge` folder:
 
-```bash
-python -m app.main
+```json
+{
+  "mcpServers": {
+    "fltune": {
+      "command": "C:\\path\\to\\bridge\\.venv\\Scripts\\fltune-mcp.exe"
+    }
+  }
+}
 ```
 
-## Install the FL Studio control surface
+The client has to run on the same PC as FL Studio.
 
-See `fl/INSTALL.md`.
+Things to know:
 
-## Run tests
+- Every change except play and stop can be undone, until the server stops.
+- `analyze_audio` records everything playing on your default Windows output for
+  4 to 16 seconds, measures it on your computer and deletes the recording. The
+  measurements go to the AI client you use.
+- It can't record or load plugins.
 
-```bash
-QT_QPA_PLATFORM=offscreen python -m pytest -q
-```
-
-On headless Linux, the Qt tests also need `libegl1` (`apt install libegl1`).
-The audio-analysis tests need the extra packages listed in `fl/INSTALL.md`.
-
-## Configuration (environment variables)
+## Settings (environment variables)
 
 | Variable | Default | Purpose |
 |---|---|---|
-| `FLTUNE_BRIDGE_DIR` | `Documents\Image-Line\FL Studio\Settings\Hardware\FLTune Support` | Folder for request/response files |
-| `FLTUNE_WAKE_PORT` | `FLTune-Midi` | Name prefix of the loopMIDI wake port (case-insensitive) |
-| `FLTUNE_DATA_DIR` | `bridge/app/data` | Inventory, metadata and knowledge files |
-| `FLTUNE_OLLAMA_NUM_CTX` | sized from the prompt (8k-32k) | Ollama context window; lower it if the model doesn't fit in VRAM |
-| `FLTUNE_OLLAMA_KEEP_ALIVE` | `30m` | How long Ollama keeps the model loaded between requests |
+| `FLTUNE_BRIDGE_DIR` | `Documents\Image-Line\FL Studio\Settings\Hardware\FLTune Support` | Folder for request and response files |
+| `FLTUNE_WAKE_PORT` | `FLTune-Midi` | Start of the loopMIDI port's name; case doesn't matter |
+
+## Tests
+
+See [CONTRIBUTING.md](../CONTRIBUTING.md).

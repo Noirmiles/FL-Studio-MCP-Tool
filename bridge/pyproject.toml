@@ -1,9 +1,17 @@
+[build-system]
+requires = ["setuptools>=77"]
+build-backend = "setuptools.build_meta"
+
 [project]
 name = "fltune-support"
-version = "0.0.1"
+version = "0.1.0"
+description = "Lets Claude and other AI tools read, adjust and measure your FL Studio mix"
 requires-python = ">=3.11"
-dependencies = [
-    "openai>=1.40.0",
+license = "MIT"
+dependencies = ["mcp>=2.4,<3"]
+
+[project.optional-dependencies]
+audio = [
     "PyAudioWPatch>=0.2.12.7",
     "librosa>=0.10.2",
     "pyloudnorm>=0.1.1",
@@ -11,6 +19,23 @@ dependencies = [
     "numpy>=1.26.0",
     "scipy>=1.13.0",
 ]
+# The older desktop chat app. Not part of the release.
+chat-app = [
+    "PySide6>=6.10.1,<6.12",
+    "ollama>=0.4",
+    "openai>=1.40.0",
+]
+dev = ["pytest>=8.0", "keyring>=25"]
+
+[project.scripts]
+fltune-mcp = "app.mcp_server:main"
+
+[tool.setuptools.packages.find]
+include = ["app*"]
+exclude = ["app.ui*"]
+
+[tool.setuptools.package-data]
+app = ["data/**/*"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

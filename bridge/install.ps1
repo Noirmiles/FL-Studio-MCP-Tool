@@ -1,4 +1,4 @@
-# install.ps1 — Sync device_fltune.py from this repo to FL Studio's Hardware folder.
+# install.ps1 - Sync device_fltune.py from this repo to FL Studio's Hardware folder.
 #
 # Run from anywhere:
 #   cd C:\path\to\FLTuneSupport\bridge
@@ -29,13 +29,18 @@ Write-Host ""
 Write-Host "Installed: $dst" -ForegroundColor Green
 
 Write-Host ""
-Write-Host "Installing Python dependencies for the bridge app..." -ForegroundColor Cyan
-pip install pyaudiowpatch librosa pyloudnorm soundfile numpy scipy
+Write-Host "Installing the MCP server and its Python packages..." -ForegroundColor Cyan
+$venvPython = Join-Path $PSScriptRoot ".venv\Scripts\python.exe"
+if (-not (Test-Path -LiteralPath $venvPython)) {
+    python -m venv (Join-Path $PSScriptRoot ".venv")
+}
+& $venvPython -m pip install --only-binary=:all: -e "$($PSScriptRoot)[audio]"
+if ($LASTEXITCODE -ne 0) { throw "Installing the Python packages failed (see above)." }
 Write-Host "Python dependencies installed." -ForegroundColor Green
 Write-Host ""
 Write-Host "Next steps:" -ForegroundColor Cyan
-Write-Host "  1. Restart FL Studio (a fresh launch is required - reopening MIDI settings is not enough)."
-Write-Host "  2. Ctrl+F10 -> MIDI settings."
-Write-Host "  3. Enable a MIDI Input port (use loopMIDI if you don't have a physical controller - see fl\INSTALL.md)."
-Write-Host "  4. In the Controller type dropdown for that input, select 'FLTune Support'."
-Write-Host "  5. View -> Script output should show: [FLTune] file-IPC bridge ready in: ..."
+Write-Host "  1. Create a loopMIDI port named FLTune-Midi and leave loopMIDI running."
+Write-Host "  2. Restart FL Studio, then open Options > MIDI settings."
+Write-Host "  3. Enable the FLTune-Midi input and set its Controller type to 'FLTune Support'."
+Write-Host "  4. View > Script output should show an [FLTune] line with 'bridge ready'."
+Write-Host "Full instructions: $(Join-Path $PSScriptRoot 'fl\INSTALL.md')"

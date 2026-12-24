@@ -1,0 +1,39 @@
+# Contributing
+
+Bug reports should include your FL Studio version, the `[FLTune]` line from
+**View > Script output**, and what `fl_status` returns.
+
+## Set up
+
+Follow the [setup guide](bridge/fl/INSTALL.md), then install the test packages
+and run the tests from `bridge`:
+
+```powershell
+.\.venv\Scripts\python.exe -m pip install -e ".[audio,dev]"
+.\.venv\Scripts\python.exe -m pytest -q
+```
+
+They don't need FL Studio.
+
+To check a change against a running FL Studio, open a **scratch project**, put
+Fruity Parametric EQ 2 on mixer track 1, start playback, and run:
+
+```powershell
+.\.venv\Scripts\python.exe tools\live_check.py --track 1 --send-to 2
+```
+
+## Calibrate a plugin
+
+This is the easiest way to help. FL Studio only accepts values from 0 to 1;
+calibration measures what each value shows, so the AI can work in Hz and dB.
+
+1. Save your project, stop playback and turn your speakers down. Every knob
+   moves through its full range, and is put back afterwards.
+2. Load the plugin, note its mixer track, and run this from `bridge`. Slots
+   count from 0 here, so the first slot is `0`:
+
+```powershell
+.\.venv\Scripts\python.exe tools\calibrate.py --track 3 --slot 0
+```
+
+3. Open a pull request with the new file in `bridge/app/data/curves/`.
