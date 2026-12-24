@@ -81,7 +81,8 @@ assumes nothing. The short version:
 Then ask: *"Is FL Studio connected?"*
 
 Something not working? Open **FL Tune Support** from the Start menu. Its lights
-show which part needs fixing, and how.
+show which part needs fixing, and how. The installer adds it for you, and it's also a
+[separate download](https://github.com/Noirmiles/fl-tune-support/releases/latest).
 
 <img src="docs/assets/status-window.png" alt="The FL Tune Support window. loopMIDI, the FLTune-Midi port, the FL Studio script and FL Studio have green lights. The AI app light is gray, with a Show me how button." width="420" />
 

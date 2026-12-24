@@ -1,5 +1,5 @@
 # name=FLTune Support
-# url=https://github.com/Noirmiles/FLTuneSupport
+# url=https://github.com/Noirmiles/fl-tune-support
 # receiveFrom=
 # supportedDevices=
 """FL Studio control surface — MIDI-triggered file-IPC bridge.
