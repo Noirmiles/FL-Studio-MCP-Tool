@@ -203,7 +203,16 @@ def test_cleaning_up_waits_for_fl_to_let_go(tmp_path):
 
 def test_a_held_file_does_not_hide_a_successful_add(setup, monkeypatch):
     adder, library, _ = setup
-    monkeypatch.setattr(Path, "unlink", lambda self, missing_ok=False: (_ for _ in ()).throw(PermissionError("in use")))
+    real = Path.unlink
+
+    def unlink(self, missing_ok=False):
+        # Only the plugin file: the fake FL has to delete its requests, or it
+        # answers the same one forever.
+        if self.suffix == ".fst":
+            raise PermissionError("in use")
+        real(self, missing_ok=missing_ok)
+
+    monkeypatch.setattr(Path, "unlink", unlink)
     monkeypatch.setattr(plugin_adder.clean_up, "__defaults__", (0.05,))
     assert adder.add_effect(library.get("Fruity Parametric EQ", EFFECT), 5).slot == 0
 

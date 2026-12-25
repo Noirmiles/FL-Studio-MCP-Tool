@@ -86,7 +86,7 @@ class FakeFLFilesystem:
         tmp_path = self._bridge_dir / (resp_name + ".tmp")
         final_path = self._bridge_dir / resp_name
         try:
-            tmp_path.write_text(json.dumps(resp), encoding="utf-8")
+            tmp_path.write_text(json.dumps(resp) + "\n", encoding="utf-8")  # as the FL script does
             os.replace(tmp_path, final_path)
         except OSError:
             try:

@@ -825,7 +825,7 @@ class FLClient:
             if raw.endswith("\n"):
                 break
             time.sleep(0.010)
-        if locked is not None:
+        if locked is not None and not raw:
             self._safe_unlink(resp_path)
             raise FLClientError(f"Could not read response file: {locked}") from locked
 
