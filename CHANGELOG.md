@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.2.0 (not released yet)
+## 0.1.1 (2026-12-25)
 
 - Finds your plugins and sorts them by what they do, with a list and a Rescan
   button in the status window.
