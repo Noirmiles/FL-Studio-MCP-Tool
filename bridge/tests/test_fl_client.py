@@ -1,3 +1,5 @@
+from pathlib import Path
+
 import pytest
 
 from app.fl_client import FLClient, FLClientError, ParamInfo, PluginInfo
@@ -589,3 +591,29 @@ def test_set_params_malformed_results_raise_client_error(tmp_path):
         with pytest.raises(FLClientError) as exc:
             _client(tmp_path).set_params([(0, 0.5)])
     assert "unexpected set_params shape" in str(exc.value)
+
+
+def _lock_responses(monkeypatch, times):
+    """Refuse the first `times` reads of a response, as Windows does while it is written."""
+    real, refused = Path.read_text, []
+
+    def read_text(self, *args, **kwargs):
+        if self.name.startswith("response.") and len(refused) < times:
+            refused.append(self)
+            raise PermissionError(13, "Permission denied", str(self))
+        return real(self, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "read_text", read_text)
+
+
+def test_a_briefly_locked_response_is_read_again(tmp_path, monkeypatch):
+    _lock_responses(monkeypatch, 3)
+    with FakeFLFilesystem(tmp_path, lambda req: {"status": "ok", "api_version": 40}):
+        assert _client(tmp_path).get_info()["api_version"] == 40
+
+
+def test_a_response_that_stays_locked_is_an_error(tmp_path, monkeypatch):
+    _lock_responses(monkeypatch, 10_000)
+    with FakeFLFilesystem(tmp_path, lambda req: {"status": "ok", "api_version": 40}):
+        with pytest.raises(FLClientError, match="Could not read response file"):
+            _client(tmp_path).get_info()

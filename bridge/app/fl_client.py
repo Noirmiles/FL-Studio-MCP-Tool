@@ -814,17 +814,20 @@ class FLClient:
     def _read_response(self, resp_path: Path, req_id: str) -> dict:
         # FL can't os.replace, so we may catch the response file mid-write.
         # The FL script terminates a complete response with a newline; we
-        # retry briefly if the body is missing it.
-        raw = ""
+        # retry briefly if the body is missing it, or if Windows won't let us
+        # open the file while it is being written.
+        raw, locked = "", None
         for _ in range(20):  # ~200ms of retries at 10ms each
             try:
-                raw = resp_path.read_text(encoding="utf-8")
+                raw, locked = resp_path.read_text(encoding="utf-8"), None
             except OSError as exc:
-                self._safe_unlink(resp_path)
-                raise FLClientError(f"Could not read response file: {exc}") from exc
+                locked = exc
             if raw.endswith("\n"):
                 break
             time.sleep(0.010)
+        if locked is not None:
+            self._safe_unlink(resp_path)
+            raise FLClientError(f"Could not read response file: {locked}") from locked
 
         # Best-effort cleanup. FL can't delete this file, so the app must.
         self._safe_unlink(resp_path)
