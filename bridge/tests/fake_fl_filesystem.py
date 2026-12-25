@@ -67,7 +67,9 @@ class FakeFLFilesystem:
         try:
             raw = req_path.read_text(encoding="utf-8")
             req = json.loads(raw)
-        except (OSError, ValueError):
+        except OSError:
+            return          # Windows has it locked for a moment; try again next time
+        except ValueError:
             try:
                 req_path.unlink(missing_ok=True)
             except OSError:
@@ -87,7 +89,14 @@ class FakeFLFilesystem:
         final_path = self._bridge_dir / resp_name
         try:
             tmp_path.write_text(json.dumps(resp) + "\n", encoding="utf-8")  # as the FL script does
-            os.replace(tmp_path, final_path)
+            for attempt in range(50):
+                try:
+                    os.replace(tmp_path, final_path)
+                    break
+                except PermissionError:
+                    if attempt == 49:
+                        raise
+                    time.sleep(0.005)
         except OSError:
             try:
                 tmp_path.unlink(missing_ok=True)

@@ -11,7 +11,7 @@ from app.safety import SafetyLayer
 from tests.fixtures.fake_fl_modules import install_fakes, uninstall_fakes
 
 SCRIPT = Path(__file__).parent.parent / "fl" / "device_fltune.py"
-FL_MODULES = {"channels", "mixer", "plugins", "ui", "general", "transport", "device"}
+FL_MODULES = {"channels", "patterns", "mixer", "plugins", "ui", "general", "transport", "device"}
 FL21_BUILT_INS = FL_MODULES | {"sys"}
 
 pytestmark = pytest.mark.skipif(sys.platform != "win32", reason="FL runs on Windows")
@@ -68,6 +68,22 @@ def test_bad_requests_are_ignored(script, tmp_path, body):
     (tmp_path / "request.bad.json").write_text(body)
     script["OnMidiMsg"](Event())
     assert not list(tmp_path.glob("response.*"))
+
+
+def test_a_locked_request_is_read_at_the_next_wake_and_runs_once(script, tmp_path):
+    script["OnInit"]()
+    (tmp_path / "request.abc.json").write_text('{"op": "get_info", "id": "abc"}')
+    read, ran = script["_read_text"], []
+
+    def locked(path):
+        raise PermissionError("in use")
+    script["_read_text"] = locked
+    script["OnMidiMsg"](Event())
+    assert not list(tmp_path.glob("response.*"))
+    script["_read_text"] = lambda path: ran.append(path) or read(path)
+    script["OnMidiMsg"](Event())
+    script["OnMidiMsg"](Event())
+    assert (tmp_path / "response.abc.json").exists() and len(ran) == 1
 
 
 def test_unusable_folder_is_reported(script, tmp_path, capsys):

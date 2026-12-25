@@ -96,6 +96,7 @@ class TrackInfo:
     pan: float          # 0.0 .. 1.0 (0.5 = centered)
     muted: bool
     soloed: bool
+    volume_db: Optional[float] = None
 
 
 @dataclass(frozen=True)
@@ -121,6 +122,49 @@ class ChannelInfo:
 
 
 @dataclass(frozen=True)
+class ChannelStrip:
+    """One channel-rack channel. None where FL couldn't say."""
+    index: int
+    name: str
+    plugin_name: str
+    volume: Optional[float]     # 0.0 .. 1.0
+    pan: Optional[float]        # -1.0 .. 1.0
+    muted: bool
+    soloed: bool
+    mixer_track: Optional[int]
+    volume_db: Optional[float] = None
+
+
+@dataclass(frozen=True)
+class Steps:
+    pattern: int
+    pattern_name: str
+    steps: str              # "x..." : x is on
+    before: str = ""
+
+
+@dataclass(frozen=True)
+class Pattern:
+    number: int
+    name: str
+    beats: Optional[float]
+
+
+@dataclass(frozen=True)
+class Look:
+    """A track's, channel's or pattern's name and colour (0xRRGGBB)."""
+    name: str
+    color: int
+
+
+@dataclass(frozen=True)
+class Peaks:
+    levels: list[float]     # by mixer track, 1.0 is 0 dB; silent tracks at the end are left out
+    playing: bool
+    position: float         # 0.0 .. 1.0 through the song or pattern
+
+
+@dataclass(frozen=True)
 class RoutingInfo:
     src: int
     dst: int
@@ -143,6 +187,7 @@ DEFAULT_BRIDGE_SUBPATH = Path("Documents") / "Image-Line" / "FL Studio" / "Setti
 # Default port name for the wake MIDI port. Windows MIDI typically
 # appends " 0" or " 1" to the loopMIDI port name. We match by prefix.
 DEFAULT_WAKE_PORT_PREFIX = "FLTune-Midi"
+_REWAKE_S = 0.5
 
 # How long to wait for FL to answer over MIDI before using files instead.
 _PROBE_TIMEOUT_S = 1.0
@@ -398,6 +443,7 @@ class FLClient:
                     pan=float(t["pan"]),
                     muted=bool(t["muted"]),
                     soloed=bool(t["soloed"]),
+                    volume_db=_opt_float(t.get("volume_db")),
                 )
                 for t in resp.get("tracks", [])
             ]
@@ -455,6 +501,7 @@ class FLClient:
                         pan=float(t["pan"]),
                         muted=bool(t["muted"]),
                         soloed=bool(t["soloed"]),
+                        volume_db=_opt_float(t.get("volume_db")),
                     )
                     for t in resp.get("tracks", [])
                 ],
@@ -606,6 +653,83 @@ class FLClient:
         return self._write({"op": "mute_channel", "channel": int(channel), "on": 1 if on else 0,
                             "expect_name": expect_name})
 
+    # --- channel rack ----------------------------------------------------
+
+    def get_channel_rack(self) -> list[ChannelStrip]:
+        resp = self._request({"op": "get_channel_rack"})
+        try:
+            return [ChannelStrip(i, str(name), str(plugin), _opt_float(volume), _opt_float(pan),
+                                 bool(muted), bool(soloed), None if target is None else int(target), _opt_float(db))
+                    for i, (name, plugin, volume, pan, muted, soloed, target, db)
+                    in enumerate(resp["channels"])]
+        except (TypeError, KeyError, ValueError) as exc:
+            raise FLClientError(f"FL returned unexpected get_channel_rack shape: {exc}") from exc
+
+    def set_channel(self, channel: int, what: str, value: float,
+                    expect_name: Optional[str] = None) -> WriteEcho:
+        """`what` is volume, pan, mute, solo or mixer_track."""
+        payload = {"op": "set_channel", "channel": int(channel), "what": what, "value": value}
+        if expect_name is not None:
+            payload["expect_name"] = expect_name
+        return self._write(payload)
+
+    def get_steps(self, channel: int, count: int) -> Steps:
+        return self._steps({"op": "get_steps", "channel": int(channel), "count": int(count)})
+
+    def set_steps(self, channel: int, steps: str, expect_name: Optional[str] = None,
+                  expect_pattern: Optional[int] = None) -> Steps:
+        payload: dict = {"op": "set_steps", "channel": int(channel), "steps": steps}
+        if expect_name is not None:
+            payload["expect_name"] = expect_name
+        if expect_pattern is not None:
+            payload["expect_pattern"] = int(expect_pattern)
+        return self._steps(payload)
+
+    def _steps(self, payload: dict) -> Steps:
+        resp = self._request(payload)
+        try:
+            return Steps(int(resp["pattern"]), str(resp.get("pattern_name", "")),
+                         str(resp["after"] if "after" in resp else resp["steps"]),
+                         str(resp.get("before", "")))
+        except (TypeError, KeyError, ValueError) as exc:
+            raise FLClientError(f"FL returned unexpected {payload['op']} shape: {exc}") from exc
+
+    def set_tempo(self, bpm: float) -> WriteEcho:
+        return self._write({"op": "set_tempo", "bpm": float(bpm)})
+
+    def get_patterns(self) -> tuple[int, list[Pattern]]:
+        """The selected pattern's number, and the patterns in use."""
+        resp = self._request({"op": "get_patterns"})
+        try:
+            return int(resp["selected"]), [
+                Pattern(int(number), str(name), _opt_float(beats)) for number, name, beats in resp["patterns"]]
+        except (TypeError, KeyError, ValueError) as exc:
+            raise FLClientError(f"FL returned unexpected get_patterns shape: {exc}") from exc
+
+    def select_pattern(self, number: int) -> WriteEcho:
+        return self._write({"op": "select_pattern", "pattern": int(number)})
+
+    def set_look(self, kind: str, index: int, name: Optional[str] = None, color: Optional[int] = None,
+                 expect_name: Optional[str] = None) -> tuple[Look, Look]:
+        """Name or colour a "track", "channel" or "pattern". Gives (before, after)."""
+        payload: dict = {"op": "set_look", "kind": kind, "index": int(index)}
+        for key, value in (("name", name), ("color", color), ("expect_name", expect_name)):
+            if value is not None:
+                payload[key] = value
+        resp = self._request(payload)
+        try:
+            before, after = (Look(str(n), int(c)) for n, c in (resp["before"], resp["after"]))
+            return before, after
+        except (TypeError, KeyError, ValueError) as exc:
+            raise FLClientError(f"FL returned unexpected set_look shape: {exc}") from exc
+
+    def get_peaks(self) -> Peaks:
+        resp = self._request({"op": "get_peaks"})
+        try:
+            return Peaks([float(p) for p in resp["peaks"]], bool(resp["playing"]), float(resp["position"]))
+        except (TypeError, KeyError, ValueError) as exc:
+            raise FLClientError(f"FL returned unexpected get_peaks shape: {exc}") from exc
+
     def transport_play(self) -> None:
         self._request({"op": "transport_play"})
 
@@ -711,10 +835,16 @@ class FLClient:
         self._send_wake(req_id)
 
         deadline = time.monotonic() + self._timeout
+        rewake = time.monotonic() + _REWAKE_S
         try:
             while time.monotonic() < deadline:
                 if resp_path.exists():
                     return self._read_response(resp_path, req_id)
+                if time.monotonic() > rewake:
+                    # FL couldn't open the request (Windows can lock a new file
+                    # for a moment). It never runs the same request twice.
+                    self._send_wake(req_id)
+                    rewake += _REWAKE_S
                 time.sleep(self._poll)
             self._drop_link()
             raise FLClientError(

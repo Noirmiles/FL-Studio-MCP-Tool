@@ -1,8 +1,9 @@
 """Adds plugins to the open FL Studio project.
 
 FL Studio scripts can't load plugins, but they can open FL's plugin picker.
-This types into the picker by posting messages to its window, so the user's
-mouse, keyboard and active window are left alone.
+FL only opens it while FL is the active window, so FL comes to the front for
+about a second and the user's window then comes back. The typing is posted to
+the picker's window, so the mouse and keyboard are left alone.
 
 The picker only searches the plugins in the user's FL folders, and takes the
 closest name when nothing fits. So each add puts a copy of the plugin's entry
@@ -55,7 +56,8 @@ class Added:
 class PickerWindow:
     """FL Studio's windows, found by class name."""
 
-    _PICKER, _MESSAGE = "TPlugListForm", "TMsgForm"
+    _MAIN, _PICKER = "TFruityLoopsMainForm", "TPlugListForm"
+    _MESSAGES = ("TMsgForm", "#32770")      # FL's own, and dialogs opened by plugins
     _WM_KEYDOWN, _WM_KEYUP, _WM_CHAR = 0x100, 0x101, 0x102
     ENTER, ESCAPE = 13, 27
 
@@ -68,6 +70,10 @@ class PickerWindow:
         u.GetWindowThreadProcessId.argtypes = [wintypes.HWND, ctypes.POINTER(wintypes.DWORD)]
         u.IsWindowVisible.argtypes = [wintypes.HWND]
         u.PostMessageW.argtypes = [wintypes.HWND, wintypes.UINT, wintypes.WPARAM, wintypes.LPARAM]
+        u.GetForegroundWindow.restype = wintypes.HWND
+        u.SetForegroundWindow.argtypes = [wintypes.HWND]
+        u.BringWindowToTop.argtypes = [wintypes.HWND]
+        u.AttachThreadInput.argtypes = [wintypes.DWORD, wintypes.DWORD, wintypes.BOOL]
 
     def _find(self, class_name: str) -> Optional[int]:
         found: list[int] = []
@@ -76,9 +82,7 @@ class PickerWindow:
             buf = ctypes.create_unicode_buffer(64)
             self._user32.GetClassNameW(hwnd, buf, 64)
             if buf.value == class_name and self._user32.IsWindowVisible(hwnd):
-                pid = wintypes.DWORD()
-                self._user32.GetWindowThreadProcessId(hwnd, ctypes.byref(pid))
-                if os.path.basename(process_path(pid.value) or "").lower() in _FL_EXES:
+                if self._is_fl(hwnd):
                     found.append(hwnd)
             return True
 
@@ -88,9 +92,47 @@ class PickerWindow:
     def is_open(self) -> bool:
         return self._find(self._PICKER) is not None
 
+    @contextmanager
+    def in_front(self) -> Iterator[None]:
+        """Make FL Studio the active window, then give the user theirs back."""
+        main, before = self._find(self._MAIN), self._user32.GetForegroundWindow()
+        if main is None or self._is_fl(before):
+            yield
+            return
+        self._activate(main)
+        try:
+            yield
+        finally:
+            # Not if the user has already moved on to another window.
+            if before and self._is_fl(self._user32.GetForegroundWindow()):
+                self._activate(before)
+
+    def _is_fl(self, hwnd: Optional[int]) -> bool:
+        pid = wintypes.DWORD()
+        self._user32.GetWindowThreadProcessId(hwnd, ctypes.byref(pid))
+        return os.path.basename(process_path(pid.value) or "").lower() in _FL_EXES
+
+    def _activate(self, hwnd: int) -> None:
+        u = self._user32
+        u.SetForegroundWindow(hwnd)
+        time.sleep(0.1)
+        now = u.GetForegroundWindow()
+        if now == hwnd:
+            return
+        # Windows only lets the active program hand over; join its input first.
+        theirs = u.GetWindowThreadProcessId(now, None)
+        ours = ctypes.WinDLL("kernel32").GetCurrentThreadId()
+        u.AttachThreadInput(ours, theirs, True)
+        try:
+            u.BringWindowToTop(hwnd)
+            u.SetForegroundWindow(hwnd)
+        finally:
+            u.AttachThreadInput(ours, theirs, False)
+        time.sleep(0.1)
+
     def message(self) -> Optional[str]:
-        """The title of a message FL is waiting on, if there is one."""
-        hwnd = self._find(self._MESSAGE)
+        """The title of a message FL or a plugin is waiting on, if there is one."""
+        hwnd = next(filter(None, map(self._find, self._MESSAGES)), None)
         if hwnd is None:
             return None
         buf = ctypes.create_unicode_buffer(200)
@@ -211,8 +253,10 @@ class PluginAdder:
         raise PluginAddError(self._nothing(plugin))
 
     def _nothing(self, plugin: Plugin) -> str:
-        return (f"FL Studio didn't add {plugin.name}. Nothing was changed. Make sure FL Studio "
-                "isn't minimized or showing a message, then try again.")
+        message = self._window.message()
+        why = (f"FL Studio is showing a message ({message}). Close it" if message else
+               "Make sure FL Studio isn't minimized or showing a message")
+        return f"FL Studio didn't add {plugin.name}. Nothing was changed. {why}, then try again."
 
     def _pick(self, plugin: Plugin, track: Optional[int], look, right) -> list:
         """Choose the plugin in the picker and wait. Gives what `look` finds,
@@ -226,13 +270,15 @@ class PluginAdder:
             raise PluginAddError("FL Studio's plugin picker is already open. Nothing was added. "
                                  "Close it first.")
         with temporary_entry(self._database, plugin) as name:
-            self._open(track)
-            if not self._until(self._window.is_open, 4):
-                raise PluginAddError(self._nothing(plugin))
-            time.sleep(0.15 * self._pace)
-            self._window.type(name)
-            time.sleep(0.25 * self._pace)
-            self._window.press(PickerWindow.ENTER)
+            with self._window.in_front():
+                self._open(track)
+                if not self._until(self._window.is_open, 4):
+                    raise PluginAddError(self._nothing(plugin))
+                time.sleep(0.15 * self._pace)
+                self._window.type(name)
+                time.sleep(0.25 * self._pace)
+                self._window.press(PickerWindow.ENTER)
+                self._until(lambda: not self._window.is_open(), 1)
             return self._wait(look, right)
 
     def _open(self, track: Optional[int]) -> None:

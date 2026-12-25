@@ -7,6 +7,7 @@ from pathlib import Path
 
 import pytest
 
+import app.curves as curves_module
 from app.curves import Curve, CurveSet, Physical, default_curves, param_key, parse_display
 from app.fl_client import FLClient
 from app.safety import SafetyLayer
@@ -167,7 +168,7 @@ def test_write_without_a_curve_fails_alone(eq2):
         [(14, Physical(50, "%")), (8, Physical(100, "Hz"))], track=4, slot=0, settle=True,
     )
     assert [r.ok for r in batch.results] == [False, True]
-    assert "no calibrated curve" in batch.results[0].error
+    assert "it shows nothing, not a number" in batch.results[0].error
     assert (4, 0, 14) not in _state()
     assert batch.results[1].display == "100 Hz"
 
@@ -222,3 +223,10 @@ def test_calibrate_measures_curves_and_restores_settings(fl, tmp_path):
     # Swept params are back where they started; the unswept band was never touched.
     assert plugins._param_state[(4, 0, 0)] == 0.31 and plugins._param_state[(4, 0, 2)] == 0.5
     assert plugins._param_state[(4, 0, 1)] == 0.62 and plugins._param_state[(4, 0, 3)] == 0.0
+
+
+def test_a_display_with_two_values():
+    text = "50% [-9.0 dB] "
+    assert curves_module.parse_display(text) == (50.0, "%")
+    assert curves_module.parse_display(text, "dB") == (-9.0, "dB")
+    assert curves_module.parse_display(text, "Hz") == (50.0, "%")

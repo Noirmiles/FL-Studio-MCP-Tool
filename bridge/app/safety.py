@@ -52,14 +52,15 @@ import threading
 import time
 from collections import deque
 from dataclasses import dataclass, field, replace
-from typing import Optional
+from typing import Callable, Optional
 
 from app.curves import (
     CurveSet, Physical, canonical_unit, default_curves, parse_display,
 )
 from app.fl_client import (
-    FLClient, FLClientError, ParamBatch, ParamWriteResult, WriteEcho,
+    FLClient, FLClientError, ParamBatch, ParamWriteResult, WriteEcho, Look, Steps,
 )
+from app.seek import seek
 
 MAX_ENTRIES = 50
 
@@ -67,6 +68,8 @@ MAX_ENTRIES = 50
 # reading sooner returns the previous text. Measured 2026-08-08 (see
 # tools/dial.py): 0.15 s is enough, 0.25 s leaves margin.
 SETTLE_S = 0.25
+_DISPLAY_POLL_S = 0.015
+_IGNORED = 0.02         # a value this far off that didn't move at all was ignored
 
 # A real-unit write counts as on target when the plugin's display is
 # within 5% of it, or within 0.5 of it for values near zero (dB).
@@ -76,6 +79,8 @@ _TARGET_TOLERANCE_ABS = 0.5
 # A restored param counts as back in place when FL reads it within this of
 # the recorded value (normalized 0..1).
 _RESTORE_TOLERANCE = 0.005
+
+INSTRUMENT_SLOT = -1    # FL's slot number for the instrument on a channel
 
 # FL can't remove a plugin from a script, so undo leaves something to delete.
 _LEFT_BEHIND = {
@@ -164,11 +169,11 @@ def _off_target(want: Optional[Physical], display: str) -> str:
     otherwise a message saying what it shows instead."""
     if want is None:
         return ""
-    shown = parse_display(display)
+    want_unit, mult = canonical_unit(want.unit)
+    shown = parse_display(display, want_unit)
     if shown is None:
         return ""
     value, unit = shown
-    want_unit, mult = canonical_unit(want.unit)
     if unit and unit.lower() != want_unit.lower():
         return ""   # display is in some other unit; nothing to compare
     target = want.target * mult
@@ -176,6 +181,12 @@ def _off_target(want: Optional[Physical], display: str) -> str:
     if abs(value - target) <= tolerance:
         return ""
     return f"wanted {want.target:g} {want.unit}, plugin shows {display.strip()}"
+
+
+def _where(track: Optional[int], slot: Optional[int]) -> str:
+    if slot == INSTRUMENT_SLOT:
+        return f"channel {(track or 0) + 1}"
+    return f"track {track} slot {(slot or 0) + 1}"
 
 
 class SafetyLayer:
@@ -220,7 +231,29 @@ class SafetyLayer:
         if any(isinstance(v, Physical) for _, v in writes):
             return self._set_params_physical(writes, track, slot, settle)
         batch = self._write_logged(writes, track, slot)
-        return self._settled(batch, {}) if settle else batch
+        return self._insist(self._settled(batch, {}), writes) if settle else batch
+
+    def _insist(self, batch: ParamBatch, writes: list[tuple[int, float]]) -> ParamBatch:
+        """Write again what the plugin ignored, as Auto-Tune Pro does for a
+        moment after it loads. What it still ignores is reported as failed."""
+        def ignored(b: ParamBatch) -> list[int]:
+            return [i for i, (r, (_, wanted)) in enumerate(zip(b.results, writes))
+                    if r.ok and r.before is not None and abs(r.value - r.before) < _NOOP_EPSILON
+                    and abs(wanted - r.value) > _IGNORED]
+        again = ignored(batch)
+        if not again:
+            return batch
+        time.sleep(self._settle_s * 2)
+        retried = self._settled(self._client.set_params(
+            [writes[i] for i in again], track=batch.track, slot=batch.slot,
+            expect_plugin=batch.plugin_name or None), {})
+        results = list(batch.results)
+        for i, r in zip(again, retried.results):
+            results[i] = replace(r, before=batch.results[i].before)
+        batch = replace(batch, results=results)
+        for i in ignored(batch):
+            results[i] = replace(results[i], ok=False, error=f"the plugin kept its setting ({results[i].display.strip()})")
+        return batch
 
     def _set_params_physical(self, writes, track, slot, settle) -> ParamBatch:
         wanted = {i: v for i, v in writes if isinstance(v, Physical)}
@@ -229,6 +262,7 @@ class SafetyLayer:
         plugin = info.plugin_name or ""
 
         rejected: dict[int, ParamWriteResult] = {}   # position -> failure
+        by_display: list[int] = []      # positions with no curve
         plain: list[tuple[int, float]] = []
         for pos, (index, value) in enumerate(writes):
             if not isinstance(value, Physical):
@@ -237,6 +271,9 @@ class SafetyLayer:
             try:
                 if index not in names:
                     raise ValueError(f"param [{index}] could not be read")
+                if self._curves.find(plugin, names[index]) is None:
+                    by_display.append(pos)
+                    continue
                 plain.append((index, self._curves.to_norm(plugin, names[index], value)))
             except ValueError as exc:
                 rejected[pos] = ParamWriteResult(index=index, ok=False, error=str(exc))
@@ -248,9 +285,69 @@ class SafetyLayer:
         else:
             batch = ParamBatch(track=info.track, slot=info.slot, plugin_name=plugin, results=[])
 
+        for pos in by_display:
+            rejected[pos] = self._seek(info.track, info.slot, plugin, *writes[pos])
         done = iter(batch.results)
         merged = [rejected[pos] if pos in rejected else next(done) for pos in range(len(writes))]
         return replace(batch, results=merged)
+
+    def _seek(self, track, slot, plugin: str, index: int, want: Physical) -> ParamWriteResult:
+        """Turn a knob until the plugin shows the wanted value.
+
+        Works on any plugin whose display is a number. Goes there from the
+        current setting in small steps, so the sound never jumps far past the
+        target. Logged as one write."""
+        def fail(message: str) -> ParamWriteResult:
+            return ParamWriteResult(index=index, ok=False, error=message)
+
+        def read() -> tuple[float, str]:
+            params = self._client.get_params([index], track=track, slot=slot).params
+            if not params:
+                raise FLClientError(f"param [{index}] could not be read")
+            return params[0].value, params[0].display
+
+        showing = ""
+
+        def turn(value: float) -> tuple[float, str]:
+            """Set it, then wait for the display, which follows some ms later."""
+            nonlocal showing
+            batch = self._client.set_params([(index, value)], track=track, slot=slot,
+                                            expect_plugin=plugin or None)
+            if not batch.results[0].ok:
+                raise FLClientError(batch.results[0].error)
+            old, showing = showing, ""
+            end = time.monotonic() + self._settle_s
+            while True:
+                time.sleep(min(_DISPLAY_POLL_S, self._settle_s))
+                now = read()
+                # Changed, and the same twice in a row; or it won't change.
+                if now[1] != old and now[1] == showing or time.monotonic() >= end:
+                    showing = now[1]
+                    return now
+                showing = now[1]
+
+        start, display = read()
+        showing = display
+        unit, mult = canonical_unit(want.unit)
+        shown = parse_display(display, unit)
+        if shown is None:
+            return fail(f"it shows {display.strip() or 'nothing'}, not a number; give a value from 0 to 1")
+        if shown[1] and shown[1].lower() != unit.lower():
+            return fail(f"it shows {display.strip()}, which is in {shown[1]}, not {want.unit}")
+        target = want.target * mult
+        try:
+            value, display = seek(turn, start, display, target, unit)
+        except FLClientError:
+            self._client.set_params([(index, start)], track=track, slot=slot, expect_plugin=plugin or None)
+            raise
+        if _changed(start, value):
+            self._log.append(
+                {"op": "set_params", "track": track, "slot": slot, "plugin_name": plugin,
+                 "items": [{"index": index, "before": start, "after": value}]},
+                label=f"1 param(s) on {plugin or 'plugin'} ({_where(track, slot)})")
+        miss = _off_target(want, display)
+        return ParamWriteResult(index=index, ok=not miss, value=value, display=display, before=start,
+                                error=f"{miss}, the closest it gets" if miss else "")
 
     def _settled(self, batch: ParamBatch, wanted: dict) -> ParamBatch:
         """Re-read the written params once FL's display strings caught up."""
@@ -282,7 +379,7 @@ class SafetyLayer:
             if r.ok and _changed(r.before, float(wanted))
         ]
         if items:
-            where = f"track {batch.track} slot {(batch.slot or 0) + 1}"
+            where = _where(batch.track, batch.slot)
             self._log.append(
                 {
                     "op": "set_params",
@@ -331,6 +428,44 @@ class SafetyLayer:
         echo = self._client.set_track_volume(track, value)
         self._record("set_track_volume", {"track": track}, value, echo, f"volume on track {track}")
 
+    def set_track_volume_db(self, track: int, db: float) -> None:
+        start, value = self._fade(
+            db, lambda v: self._client.set_track_volume(track, v),
+            lambda: next((t.volume, t.volume_db) for t in self._client.get_all_tracks() if t.idx == track))
+        self._record("set_track_volume", {"track": track}, value, WriteEcho(before=start, after=value),
+                     f"volume on track {track}")
+
+    def set_channel_volume_db(self, channel: int, db: float, name: str) -> None:
+        def read():
+            c = self._client.get_channel_rack()[channel]
+            return c.volume, c.volume_db
+        start, value = self._fade(
+            db, lambda v: self._client.set_channel(channel, "volume", v, name), read)
+        self._record("set_channel", {"channel": channel, "what": "volume", "channel_name": name},
+                     value, WriteEcho(before=start, after=value), f"volume on channel {channel + 1}")
+
+    def _fade(self, db: float, write: Callable, read: Callable) -> tuple[float, float]:
+        """Move a fader until FL says it is at `db`. Gives (start, end), 0 to 1."""
+        def shown(level: Optional[float]) -> str:
+            return "-200 dB" if level is None else f"{level} dB"    # None: all the way down
+
+        def turn(value: float) -> tuple[float, str]:
+            write(value)
+            end = time.monotonic() + self._settle_s
+            while True:
+                now, level = read()
+                if abs(now - value) < 0.0005 or time.monotonic() >= end:
+                    return now, shown(level)
+                time.sleep(0.005)       # FL 21 reports the new position a little late
+
+        start, level = read()
+        value, text = seek(turn, start, shown(level), db)
+        reached = parse_display(text)[0]
+        if abs(reached - db) > 0.1:
+            write(start)
+            raise ValueError(f"the fader only goes to {reached:g} dB, so it was left alone")
+        return start, value
+
     def set_track_pan(self, track: int, value: float) -> None:
         echo = self._client.set_track_pan(track, value)
         self._record("set_track_pan", {"track": track}, value, echo, f"pan on track {track}")
@@ -368,6 +503,41 @@ class SafetyLayer:
             f"{plugin_name} {'on' if on else 'off'} (track {track} slot {slot + 1})",
         )
         return echo
+
+    # --- channel rack ----------------------------------------------------
+
+    def set_channel(self, channel: int, what: str, value: float, name: str) -> WriteEcho:
+        echo = self._client.set_channel(channel, what, value, name)
+        self._record("set_channel", {"channel": channel, "what": what, "channel_name": name},
+                     float(value), echo, f"{what} on channel {channel + 1}")
+        return echo
+
+    def set_steps(self, channel: int, steps: str, name: str) -> Steps:
+        done = self._client.set_steps(channel, steps, name)
+        if done.before != done.steps:
+            self._log.append({"op": "set_steps", "channel": channel, "channel_name": name,
+                              "pattern": done.pattern, "before": done.before},
+                             label=f"steps of {name} in pattern {done.pattern}")
+        return done
+
+    def set_tempo(self, bpm: float) -> WriteEcho:
+        echo = self._client.set_tempo(bpm)
+        self._record("set_tempo", {}, bpm, echo, f"tempo to {bpm:g}")
+        return echo
+
+    def select_pattern(self, number: int) -> WriteEcho:
+        echo = self._client.select_pattern(number)
+        self._record("select_pattern", {}, number, echo, f"selected pattern {number}")
+        return echo
+
+    def set_look(self, kind: str, index: int, name: Optional[str], color: Optional[int],
+                 expect_name: str) -> tuple[Look, Look]:
+        before, after = self._client.set_look(kind, index, name, color, expect_name)
+        if before != after:
+            self._log.append({"op": "set_look", "kind": kind, "index": index, "after": after.name,
+                              "before": [before.name, before.color]},
+                             label=f"name or color of {kind} {before.name}")
+        return before, after
 
     def record_added_effect(self, track: int, slot: int, plugin_name: str) -> None:
         self._log.append({"op": "add_effect", "track": track, "slot": slot, "plugin_name": plugin_name},
@@ -414,6 +584,9 @@ class SafetyLayer:
                 writes, track=entry["track"], slot=entry["slot"],
                 expect_plugin=entry["plugin_name"] or None,
             )
+            if any(r.ok and abs(r.value - before) > _RESTORE_TOLERANCE
+                   for r, (_, before) in zip(batch.results, writes)):
+                batch = self._settled(batch, {})        # some plugins report a new value late
             issues = []
             for r, (index, before) in zip(batch.results, writes):
                 if not r.ok:
@@ -430,7 +603,17 @@ class SafetyLayer:
             self._client.mute_channel(entry["channel"], True, entry["channel_name"])
             return 1, []
         before = entry["before"]
-        if op == "set_effect_enabled":
+        if op == "set_steps":
+            self._client.set_steps(entry["channel"], before, entry["channel_name"], entry["pattern"])
+        elif op == "set_channel":
+            self._client.set_channel(entry["channel"], entry["what"], before, entry["channel_name"])
+        elif op == "set_tempo":
+            self._client.set_tempo(before)
+        elif op == "select_pattern":
+            self._client.select_pattern(before)
+        elif op == "set_look":
+            self._client.set_look(entry["kind"], entry["index"], *before, expect_name=entry["after"])
+        elif op == "set_effect_enabled":
             self._client.set_effect_enabled(entry["track"], entry["slot"], bool(before), entry["plugin_name"])
         elif op == "set_track_volume":
             self._client.set_track_volume(entry["track"], before)

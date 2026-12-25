@@ -35,6 +35,7 @@ modules without a fallback, and avoid syntax newer than 3.9.
 import mixer       # type: ignore
 import plugins     # type: ignore
 import channels    # type: ignore
+import patterns    # type: ignore
 import ui          # type: ignore
 import general     # type: ignore
 import transport   # type: ignore
@@ -54,7 +55,7 @@ except ImportError:         # FL 21: replaced by the small versions below
     json = None
 
 # Bump when an op changes, so the app can spot an outdated installed copy.
-SCRIPT_VERSION = 6
+SCRIPT_VERSION = 7
 
 # FL scripts run as exec()'d strings, so __file__ is undefined.
 BRIDGE_DIR = "" if _os is None else (
@@ -397,7 +398,13 @@ def _process_one_request(req_path, name, req_id_candidate):
 
     try:
         req = _loads(_read_text(req_path))
-    except (OSError, ValueError) as exc:
+    except OSError as exc:
+        # Windows can lock a new file for a moment. Nothing has run yet, so
+        # it is safe to try again at the next wake.
+        print("[FLTune] could not read %s yet: %s" % (name, exc))
+        _seen_ids.discard(req_id_candidate)
+        return
+    except ValueError as exc:
         print("[FLTune] could not read %s: %s" % (name, exc))
         return
 
@@ -424,6 +431,8 @@ def _process_one_request(req_path, name, req_id_candidate):
 
 def _resolve_track_slot(req):
     """Return (track, slot).
+    - slot -1 means the instrument on channel `track` of the channel rack,
+      which is how FL's plugin functions address it
     - track: explicit if given, else current focused mixer track
     - slot: explicit if given, else SCAN slots 0..9 on track and use the
             first non-empty one (so a user with bx_glue only in Slot 2
@@ -437,7 +446,7 @@ def _resolve_track_slot(req):
             track = 0
 
     slot = req.get("slot")
-    if isinstance(slot, int) and slot >= 0:
+    if isinstance(slot, int) and slot >= -1:
         return track, slot
 
     # No explicit slot — scan for first non-empty slot on this track.
@@ -509,6 +518,24 @@ def _dispatch(req):
         return _set_effect_enabled(req)
     if op == "mute_channel":
         return _mute_channel(req)
+    if op == "get_channel_rack":
+        return _get_channel_rack(req)
+    if op == "set_channel":
+        return _set_channel(req)
+    if op == "get_steps":
+        return _get_steps(req)
+    if op == "set_steps":
+        return _set_steps(req)
+    if op == "get_peaks":
+        return _get_peaks(req)
+    if op == "set_tempo":
+        return _set_tempo(req)
+    if op == "get_patterns":
+        return _get_patterns(req)
+    if op == "select_pattern":
+        return _select_pattern(req)
+    if op == "set_look":
+        return _set_look(req)
     return {"status": "error", "message": "unknown op: %r" % op}
 
 
@@ -816,6 +843,7 @@ def _get_all_tracks(req):
                 "idx": i,
                 "name": mixer.getTrackName(i),
                 "volume": float(mixer.getTrackVolume(i)),
+                "volume_db": _read_db(mixer.getTrackVolume, i),
                 "pan": _pan_from_fl(mixer.getTrackPan(i)),
                 "muted": bool(mixer.isTrackMuted(i)),
                 "soloed": bool(mixer.isTrackSolo(i)),
@@ -938,6 +966,12 @@ def _get_mixer_state(req):
     }
 
 
+def _is_midi_input(name):
+    """The 144 MIDI inputs FL lists after a VST's own controls."""
+    return name.startswith("MIDI CC #") or (
+        name.startswith("MIDI Channel ") and name.endswith(("Aftertouch", "Pitch bend", "Pitch Bend")))
+
+
 def _get_selected_plugin(req):
     track, slot = _resolve_track_slot(req)
     try:
@@ -949,7 +983,7 @@ def _get_selected_plugin(req):
         name = ""
 
     try:
-        track_name = mixer.getTrackName(track)
+        track_name = channels.getChannelName(track) if slot == -1 else mixer.getTrackName(track)
     except Exception:  # noqa: BLE001
         track_name = ""
 
@@ -979,7 +1013,7 @@ def _get_selected_plugin(req):
         # Filter automation-slot noise — most Waves plugins expose thousands
         # of unnamed parameters for the FL automation system. We only care
         # about the named ones (the actual knobs the user sees).
-        if not pname or not pname.strip():
+        if not pname or not pname.strip() or _is_midi_input(pname):
             continue
         # Display string (e.g. "63 Hz" or "-12.4 dB"). Optional — some plugins
         # don't implement it cleanly. Fall back to empty string.
@@ -1021,6 +1055,12 @@ def _read(fn, *args):
         return float(fn(*args))
     except Exception:  # noqa: BLE001
         return None
+
+
+def _read_db(volume, index):
+    """A fader in dB. None if it is all the way down or FL can't say."""
+    db = _read(volume, index, 1)
+    return round(db, 2) if db is not None and -200 < db < 200 else None
 
 
 def _send_level(src, dst):
@@ -1355,3 +1395,222 @@ def _mute_channel(req):
     except Exception as exc:  # noqa: BLE001
         return {"status": "error", "message": "muteChannel failed: %s" % exc}
     return {"status": "ok", "before": before, "after": _read(channels.isChannelMuted, index)}
+
+
+# --- Channel rack ---------------------------------------------------------
+
+def _same_channel(req):
+    """(index, None), or (None, error) if that channel now has another name."""
+    index, expect = req.get("channel"), req.get("expect_name")
+    if not isinstance(index, int) or index < 0:
+        return None, {"status": "error", "message": "bad channel"}
+    try:
+        if index >= channels.channelCount():
+            return None, {"status": "error", "message": "there is no channel %d" % (index + 1)}
+    except Exception as exc:  # noqa: BLE001
+        return None, {"status": "error", "message": "channelCount failed: %s" % exc}
+    name = _name(channels.getChannelName, index)
+    if isinstance(expect, str) and expect != name:
+        return None, {"status": "error",
+                      "message": "the channel rack changed: expected %r at position %d, found %r"
+                                 % (expect, index + 1, name)}
+    return index, None
+
+
+def _get_channel_rack(req):
+    """[name, plugin, volume, pan, muted, soloed, mixer track, dB] for each channel."""
+    try:
+        count = channels.channelCount()
+    except Exception as exc:  # noqa: BLE001
+        return {"status": "error", "message": "channelCount failed: %s" % exc}
+    return {"status": "ok", "channels": [
+        [_name(channels.getChannelName, i), _name(plugins.getPluginName, i),
+         _read(channels.getChannelVolume, i), _read(channels.getChannelPan, i),
+         _read(channels.isChannelMuted, i), _read(channels.isChannelSolo, i),
+         _read(channels.getTargetFxTrack, i), _read_db(channels.getChannelVolume, i)] for i in range(count)]}
+
+
+def _set_channel(req):
+    """Change one setting: volume 0..1, pan -1..1, mute, solo or mixer_track."""
+    index, problem = _same_channel(req)
+    if problem:
+        return problem
+    what, value = req.get("what"), req.get("value")
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return {"status": "error", "message": "value must be a number"}
+    getters = {"volume": channels.getChannelVolume, "pan": channels.getChannelPan,
+               "mute": channels.isChannelMuted, "solo": channels.isChannelSolo,
+               "mixer_track": channels.getTargetFxTrack}
+    if what not in getters:
+        return {"status": "error", "message": "unknown channel setting: %r" % what}
+    low, high = {"pan": (-1, 1), "mixer_track": (0, mixer.trackCount() - 1)}.get(what, (0, 1))
+    if not low <= value <= high:
+        return {"status": "error", "message": "%s must be %s..%s" % (what, low, high)}
+    before = _read(getters[what], index)
+    try:
+        if what == "volume":
+            channels.setChannelVolume(index, float(value))
+        elif what == "pan":
+            channels.setChannelPan(index, float(value))
+        elif what == "mixer_track":
+            channels.setTargetFxTrack(index, int(value))
+        elif bool(before) != bool(value):       # these two toggle
+            (channels.muteChannel if what == "mute" else channels.soloChannel)(index)
+    except Exception as exc:  # noqa: BLE001
+        return {"status": "error", "message": "could not set the channel's %s: %s" % (what, exc)}
+    return {"status": "ok", "before": before, "after": _read(getters[what], index)}
+
+
+_MAX_STEPS = 512
+
+
+def _read_steps(index, count):
+    return "".join("x" if channels.getGridBit(index, i) else "." for i in range(count))
+
+
+def _pattern(req):
+    """(number, None), or (None, error) if another pattern is selected now."""
+    number, expect = patterns.patternNumber(), req.get("expect_pattern")
+    if expect is not None and expect != number:
+        return None, {"status": "error", "message": "pattern %s is selected now, not pattern %s"
+                                                    % (number, expect)}
+    return number, None
+
+
+def _get_steps(req):
+    """A channel's steps in the selected pattern, as text: x is on, . is off."""
+    index, problem = _same_channel(req)
+    if problem:
+        return problem
+    count = req.get("count")
+    if not isinstance(count, int) or not 1 <= count <= _MAX_STEPS:
+        return {"status": "error", "message": "count must be 1..%d" % _MAX_STEPS}
+    try:
+        number = patterns.patternNumber()
+        return {"status": "ok", "pattern": number, "pattern_name": _name(patterns.getPatternName, number),
+                "steps": _read_steps(index, count)}
+    except Exception as exc:  # noqa: BLE001
+        return {"status": "error", "message": "could not read the steps: %s" % exc}
+
+
+def _set_steps(req):
+    """Set a channel's first steps in the selected pattern; the rest stay."""
+    index, problem = _same_channel(req)
+    if problem:
+        return problem
+    steps = req.get("steps")
+    if not isinstance(steps, str) or not 1 <= len(steps) <= _MAX_STEPS or steps.strip("x."):
+        return {"status": "error", "message": "steps must be 1..%d of x and ." % _MAX_STEPS}
+    try:
+        number, problem = _pattern(req)
+        if problem:
+            return problem
+        before = _read_steps(index, len(steps))
+        for i, step in enumerate(steps):
+            if step != before[i]:
+                channels.setGridBit(index, i, 1 if step == "x" else 0)
+        return {"status": "ok", "pattern": number, "pattern_name": _name(patterns.getPatternName, number),
+                "before": before, "after": _read_steps(index, len(steps))}
+    except Exception as exc:  # noqa: BLE001
+        return {"status": "error", "message": "could not set the steps: %s" % exc}
+
+
+# --- Tempo, patterns, names and colours -----------------------------------
+
+try:
+    from midi import REC_Tempo as _REC_TEMPO    # type: ignore
+except ImportError:
+    _REC_TEMPO = 0x40000005
+
+
+def _set_tempo(req):
+    bpm = req.get("bpm")
+    if isinstance(bpm, bool) or not isinstance(bpm, (int, float)) or not 10 <= bpm <= 522:
+        return {"status": "error", "message": "the tempo must be 10..522"}
+    before = _get_tempo(req)
+    if before["status"] != "ok":
+        return before
+    try:
+        general.processRECEvent(_REC_TEMPO, int(round(bpm * 1000)), _REC_SET)
+    except Exception as exc:  # noqa: BLE001
+        return {"status": "error", "message": "could not set the tempo: %s" % exc}
+    after = _get_tempo(req)
+    if after["status"] != "ok":
+        return after
+    return {"status": "ok", "before": before["tempo"], "after": after["tempo"]}
+
+
+_MAX_PATTERN = 999
+
+
+def _get_patterns(req):
+    """[number, name, length in beats] of each used pattern, and the selected one."""
+    try:
+        selected = patterns.patternNumber()
+        used = [i for i in range(1, patterns.patternMax() + 1)
+                if i <= _MAX_PATTERN and (i == selected or not patterns.isPatternDefault(i))]
+        return {"status": "ok", "selected": selected,
+                "patterns": [[i, _name(patterns.getPatternName, i), _read(patterns.getPatternLength, i)]
+                             for i in used]}
+    except Exception as exc:  # noqa: BLE001
+        return {"status": "error", "message": "could not read the patterns: %s" % exc}
+
+
+def _select_pattern(req):
+    # FL crashes on a number below 1, so check it here.
+    number = req.get("pattern")
+    if not isinstance(number, int) or not 1 <= number <= _MAX_PATTERN:
+        return {"status": "error", "message": "the pattern must be 1..%d" % _MAX_PATTERN}
+    try:
+        before = patterns.patternNumber()
+        if number != before:
+            patterns.jumpToPattern(number)
+        return {"status": "ok", "before": before, "after": patterns.patternNumber()}
+    except Exception as exc:  # noqa: BLE001
+        return {"status": "error", "message": "could not select the pattern: %s" % exc}
+
+
+def _set_look(req):
+    """Name and colour a mixer track, channel or pattern. Colours are 0xRRGGBB."""
+    kinds = {
+        "track": (mixer, "Track", 0, mixer.trackCount() - 1),
+        "channel": (channels, "Channel", 0, channels.channelCount() - 1),
+        "pattern": (patterns, "Pattern", 1, _MAX_PATTERN),
+    }
+    if req.get("kind") not in kinds:
+        return {"status": "error", "message": "kind must be track, channel or pattern"}
+    module, word, low, high = kinds[req["kind"]]
+    index, name, color = req.get("index"), req.get("name"), req.get("color")
+    if not isinstance(index, int) or not low <= index <= high:
+        return {"status": "error", "message": "there is no such %s" % req["kind"]}
+    get_name, get_color = getattr(module, "get%sName" % word), getattr(module, "get%sColor" % word)
+
+    def look():
+        return [_name(get_name, index), int(get_color(index)) & 0xFFFFFF]
+    try:
+        before = look()
+        expect = req.get("expect_name")
+        if isinstance(expect, str) and expect != before[0]:
+            return {"status": "error", "message": "expected %r there, found %r" % (expect, before[0])}
+        if isinstance(name, str) and name != before[0]:
+            getattr(module, "set%sName" % word)(index, name)
+        if isinstance(color, int) and color != before[1]:
+            getattr(module, "set%sColor" % word)(index, color)
+        return {"status": "ok", "before": before, "after": look()}
+    except Exception as exc:  # noqa: BLE001
+        return {"status": "error", "message": "could not change its name or colour: %s" % exc}
+
+
+# --- Levels ---------------------------------------------------------------
+
+def _get_peaks(req):
+    """Every mixer track's level right now (1.0 is 0 dB), and where the song is."""
+    try:
+        peaks = [round(max(mixer.getTrackPeaks(t, 0), mixer.getTrackPeaks(t, 1)), 4)
+                 for t in range(mixer.trackCount())]
+        while peaks and not peaks[-1]:
+            peaks.pop()
+        return {"status": "ok", "peaks": peaks, "playing": 1 if transport.isPlaying() else 0,
+                "position": round(float(transport.getSongPos()), 5)}
+    except Exception as exc:  # noqa: BLE001
+        return {"status": "error", "message": "could not read the levels: %s" % exc}

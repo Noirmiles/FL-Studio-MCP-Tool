@@ -118,6 +118,7 @@ def test_a_waiting_message_or_open_picker_is_reported(setup):
     with pytest.raises(PluginAddError, match="showing a message \\(Warning\\)"):
         adder.add_effect(eq, 5)
     window.waiting_message = None
+    window.active = "FL Studio"
     sys.modules["ui"].picker = 1
     with pytest.raises(PluginAddError, match="already open"):
         adder.add_effect(eq, 5)
@@ -221,3 +222,48 @@ def test_the_real_window_search_runs():
     window = plugin_adder.PickerWindow()
     assert window.is_open() in (True, False)
     window.message()
+
+
+def test_the_users_window_comes_back(setup):
+    adder, library, window = setup
+    adder.add_effect(library.get("Fruity Parametric EQ", EFFECT), 5)
+    assert window.active == "AI app"
+
+
+@pytest.fixture
+def windows(monkeypatch):
+    """The real PickerWindow, with windows 1 (AI app), 2 (FL) and 3 (browser)."""
+    window, state = plugin_adder.PickerWindow(), {"front": 1, "main": 2}
+    monkeypatch.setattr(window, "_find", lambda name: state["main"])
+    monkeypatch.setattr(window, "_is_fl", lambda hwnd: hwnd == 2)
+    monkeypatch.setattr(window, "_activate", lambda hwnd: state.update(front=hwnd))
+
+    class User32:
+        GetForegroundWindow = staticmethod(lambda: state["front"])
+    window._user32 = User32
+    return window, state
+
+
+def test_fl_comes_forward_and_goes_back(windows):
+    window, state = windows
+    with window.in_front():
+        assert state["front"] == 2
+    assert state["front"] == 1
+
+
+def test_a_window_the_user_switched_to_is_left_alone(windows):
+    window, state = windows
+    with window.in_front():
+        state["front"] = 3
+    assert state["front"] == 3
+
+
+def test_fl_stays_if_it_was_in_front_or_is_closed(windows):
+    window, state = windows
+    state["front"] = 2
+    with window.in_front():
+        pass
+    assert state["front"] == 2
+    state.update(front=1, main=None)
+    with window.in_front():
+        assert state["front"] == 1

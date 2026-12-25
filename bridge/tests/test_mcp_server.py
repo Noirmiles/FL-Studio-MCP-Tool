@@ -23,7 +23,8 @@ TOOLS = {
     "fl_status", "get_mixer", "get_track", "get_plugin_params", "set_plugin_params",
     "set_track", "set_send", "transport", "analyze_audio", "recent_changes",
     "undo_last", "search_mix_notes", "find_plugins", "engineer_gear", "add_effect",
-    "add_instrument", "set_effect_enabled",
+    "add_instrument", "set_effect_enabled", "get_channels", "set_channel", "get_steps",
+    "set_steps", "watch_levels", "get_patterns", "select_pattern", "set_tempo", "rename",
 }
 
 
@@ -42,18 +43,18 @@ class Caller:
     def __init__(self, server):
         self.server = server
 
-    def raw(self, name, **args):
+    def raw(self, name, /, **args):
         async def go():
             async with Client(self.server) as c:
                 return await c.call_tool(name, args)
         return anyio.run(go)
 
-    def __call__(self, name, **args):
+    def __call__(self, name, /, **args):
         r = self.raw(name, **args)
         assert not r.is_error, r.content
         return json.loads(r.content[0].text)
 
-    def error(self, name, **args):
+    def error(self, name, /, **args):
         r = self.raw(name, **args)
         assert r.is_error, r.content
         return r.content[0].text
@@ -159,13 +160,29 @@ def test_bad_param_calls_write_nothing(call, args, message):
 
 def test_set_track_and_undo(call):
     out = call("set_track", track=1, volume=0.5, pan=-0.5, muted=True, soloed=True)
-    assert out["after"] == {"track": 1, "name": "Kick", "volume": 0.5, "pan": -0.5,
+    assert out["after"] == {"track": 1, "name": "Kick", "volume": 0.5, "volume_db": -10.21, "pan": -0.5,
                             "muted": True, "soloed": True}
     assert mixer()._track_pan[1] == -0.5
     call("undo_last")
     assert call("get_track", track=1)["volume"] == 0.78
     assert mixer()._track_pan[1] == 0.0
     assert not mixer()._muted and not mixer()._soloed
+
+
+def test_volume_in_db_and_undo(call):
+    now = call("set_track", track=1, volume_db=-3.5)["after"]
+    assert now["volume_db"] == pytest.approx(-3.5, abs=0.05)
+    assert "only goes to 4.85 dB" in call.error("set_track", track=1, volume_db=12)
+    assert call("get_track", track=1)["volume_db"] == now["volume_db"]
+    assert "not both" in call.error("set_track", track=1, volume_db=-3, volume=0.5)
+    call("undo_last")
+    assert mixer()._track_volume[1] == pytest.approx(0.78)
+    mixer()._track_volume[2] = 0.0          # from all the way down
+    assert call("set_track", track=2, volume_db=-6)["after"]["volume_db"] == pytest.approx(-6, abs=0.05)
+    rack = call("set_channel", channel=1, name="Kick", volume_db=-12)["after"]
+    assert rack["volume_db"] == pytest.approx(-12, abs=0.05)
+    call("undo_last")
+    assert call("get_channels")["channels"][0]["volume"] == 0.7812
 
 
 def test_set_track_checks_everything_before_writing(call):
@@ -207,7 +224,138 @@ def test_transport(call):
     assert call("get_mixer")["playing"] is False
 
 
+# --- instruments and the channel rack ---
+
+@pytest.fixture
+def synth(call):
+    """Channel 3 holds Sytrus, whose second control shows dB."""
+    p = sys.modules["plugins"]
+    sys.modules["channels"].names.append("Lead")
+    p._channel_plugins.append("Sytrus")
+    p._param_names[(2, -1, 1)] = "Volume"
+    p._param_state[(2, -1, 1)] = 0.5
+    p._displays[(2, -1, 1)] = lambda v: f"{40 * v - 30:.1f} dB"
+    return call
+
+
+def test_get_channels(synth):
+    rack = synth("get_channels")["channels"]
+    assert [(c["channel"], c["name"], c["instrument"]) for c in rack] == [
+        (1, "Kick", None), (2, "Clap", None), (3, "Lead", "Sytrus")]
+    assert rack[2]["volume"] == 0.7812 and rack[2]["mixer_track"] == 0
+
+
+def test_instrument_params_in_real_units_and_undo(synth):
+    found = synth("get_plugin_params", channel=3, name_contains="vol")
+    assert found["plugin"] == "Sytrus" and found["channel"] == 3
+    out = synth("set_plugin_params", channel=3, plugin="Sytrus",
+                changes=[{"index": 1, "value": -4, "unit": "dB"}, {"index": 2, "value": 0.3}])
+    assert out["all_ok"] and out["results"][0]["display"] == "-4.0 dB"
+    assert synth("undo_last")["ok"]         # both, in one step
+    assert params()[(2, -1, 1)] == 0.5 and params()[(2, -1, 2)] == 0.0
+
+
+def test_plugin_place_must_be_clear(synth):
+    assert "either channel" in synth.error("get_plugin_params", channel=3, track=1, slot=1)
+    assert "track and slot" in synth.error("get_plugin_params", track=1)
+    assert "no instrument" in synth.error("get_plugin_params", channel=1)
+    assert "no channel 9" in synth.error("get_plugin_params", channel=9)
+    assert "Channel 3 holds Sytrus" in synth.error(
+        "set_plugin_params", channel=3, plugin="FLEX", changes=[{"index": 1, "value": 1}])
+
+
+def test_unreachable_value_says_what_it_shows(synth):
+    out = synth("set_plugin_params", channel=3, plugin="Sytrus",
+                changes=[{"index": 1, "value": 30, "unit": "dB"}])
+    assert not out["all_ok"] and "shows 10.0 dB" in out["results"][0]["error"]
+    wrong = synth("set_plugin_params", channel=3, plugin="Sytrus",
+                  changes=[{"index": 1, "value": 300, "unit": "Hz"}])
+    assert "in dB, not Hz" in wrong["results"][0]["error"]
+
+
+def test_set_channel_and_undo(synth):
+    out = synth("set_channel", channel=3, name="Lead", volume=0.4, pan=-0.25, muted=True,
+                soloed=True, mixer_track=5)["after"]
+    assert (out["volume"], out["pan"], out["muted"], out["soloed"], out["mixer_track"]) == (0.4, -0.25, True, True, 5)
+    before = synth("get_channels")
+    assert "Channel 3 is Lead" in synth.error("set_channel", channel=3, name="Bass", volume=0)
+    assert "no mixer track" in synth.error("set_channel", channel=3, name="Lead", mixer_track=500)
+    assert "at least one" in synth.error("set_channel", channel=3, name="Lead")
+    assert synth("get_channels") == before
+    synth("undo_last")
+    now = synth("get_channels")["channels"][2]
+    assert (now["volume"], now["pan"], now["muted"], now["soloed"], now["mixer_track"]) == (0.7812, 0, False, False, 0)
+
+
+def test_steps_and_undo(call):
+    call("set_steps", channel=1, name="Kick", steps="x... x... x... x..x")
+    assert call("get_steps", channel=1)["steps"] == "x... x... x... x..x"
+    assert call("set_steps", channel=1, name="kick", steps="..x.")["after"] == "..x."
+    assert call("get_steps", channel=1)["steps"] == "..x. x... x... x..x"
+    assert "only contain" in call.error("set_steps", channel=1, name="Kick", steps="kick")
+    call("undo_last")
+    assert call("get_steps", channel=1)["steps"] == "x... x... x... x..x"
+    assert call("get_steps", channel=2)["steps"] == ".... .... .... ...."
+
+
+def test_steps_undo_refuses_another_pattern(call):
+    call("set_steps", channel=1, name="Kick", steps="x...")
+    sys.modules["patterns"].number = 2
+    assert "pattern 2 is selected now" in str(call("undo_last")["problems"])
+
+
+# --- tempo, patterns, names and colors ---
+
+def test_tempo_and_undo(call):
+    assert call("set_tempo", bpm=92.5) == {"before": 140.0, "after": 92.5}
+    assert "between 10 and 522" in call.error("set_tempo", bpm=5)
+    call("undo_last")
+    assert call("get_mixer")["tempo"] == 140.0
+
+
+def test_patterns_and_undo(call):
+    sys.modules["patterns"].names[3] = "Drop"
+    assert call("get_patterns") == {"selected": 1, "patterns": [
+        {"pattern": 1, "name": "Pattern 1", "beats": 4}, {"pattern": 3, "name": "Drop", "beats": 4}]}
+    assert call("select_pattern", pattern=3) == {"before": 1, "selected": 3}
+    call("set_steps", channel=1, name="Kick", steps="x...")
+    assert "1..999" in call.error("select_pattern", pattern=0)      # crashes FL if it gets through
+    assert call("undo_last")["ok"] and call("undo_last")["ok"]
+    assert call("get_patterns")["selected"] == 1
+
+
+@pytest.mark.parametrize("kind, number, name", [("track", 1, "Kick"), ("pattern", 1, "Pattern 1")])
+def test_rename_and_undo(call, kind, number, name):
+    out = call("rename", kind=kind, number=number, name=name, new_name="Boom", color="#ff8800")
+    assert out["after"] == {"name": "Boom", "color": "#FF8800"}
+    assert "found 'Boom'" in call.error("rename", kind=kind, number=number, name=name, new_name="X")
+    assert call("undo_last")["ok"]
+    again = call("rename", kind=kind, number=number, name=name, new_name=name)
+    assert again["before"] == again["after"] == out["before"]
+
+
+def test_rename_checks_its_input(call):
+    assert call("rename", kind="channel", number=2, name="Clap", new_name=" Snap ")["after"]["name"] == "Snap"
+    assert "no such channel" in call.error("rename", kind="channel", number=9, name="Clap", new_name="X")
+    assert "Pass new_name" in call.error("rename", kind="track", number=1, name="Kick")
+    assert "#FF8800" in call.error("rename", kind="track", number=1, name="Kick", color="red")
+
+
 # --- measuring and notes ---
+
+def test_watch_levels(call):
+    import time
+    assert "start first" in call.error("watch_levels", action="finish")
+    mixer().peaks = {0: 1.4, 1: 1.0, 2: 0.1}
+    assert call("watch_levels", action="start")["started_playback"] is True
+    time.sleep(0.3)
+    out = call("watch_levels", action="finish")
+    assert out["master_peak_db"] == 2.9
+    assert [(t["name"], t["peak_db"]) for t in out["tracks"]] == [("Kick", 0.0), ("Bass", -20.0)]
+    assert "2.9 dB over 0" in out["findings"][0]["problem"]
+    assert "about 4 dB, starting with Kick" in out["findings"][0]["suggestion"]
+    assert call("get_mixer")["playing"] is False
+
 
 def test_analyze_needs_playback(call):
     assert "not playing" in call.error("analyze_audio")
@@ -377,6 +525,8 @@ def test_an_effect_that_is_slow_to_switch_is_retried(call, monkeypatch):
 
 def test_an_effect_that_will_not_switch_is_an_error(call, monkeypatch):
     monkeypatch.setattr(type(mixer()), "setPluginMuteState", lambda *a: None)
-    monkeypatch.setattr("app.fl_client.time.sleep", lambda s: None)
+    import time
+    sleep = time.sleep      # shared with the fake FL, which still needs to wait
+    monkeypatch.setattr(time, "sleep", lambda s: sleep(min(s, 0.005)))
     assert "didn't switch" in call.error("set_effect_enabled", track=3, slot=3, plugin="bx_glue", enabled=False)
     assert call("undo_last")["undone"] is None

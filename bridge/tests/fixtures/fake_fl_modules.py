@@ -8,6 +8,14 @@ We can't import the real `mixer` / `plugins` / `general` / `transport`
 modules outside FL Studio, so tests inject these fakes into sys.modules
 before importing device_fltune.
 """
+import math
+
+
+def _fader(volume, mode):
+    """Roughly FL's fader: 0.8 is 0 dB, and the bottom is -infinity."""
+    if not mode:
+        return volume
+    return 50 * math.log10(volume / 0.8) if volume > 0 else -math.inf
 
 
 class FakeMixer:
@@ -24,6 +32,9 @@ class FakeMixer:
         # Per-route send levels (only meaningful when the route is active).
         self._route_send_levels: dict[tuple[int, int], float] = {}
 
+        self.peaks: dict[int, float] = {}
+
+    def getTrackPeaks(self, track, mode): return self.peaks.get(track, 0.0) * (1 if mode else 0.5)
     def trackCount(self): return self._track_count
     def trackNumber(self): return self._focused
     def setTrackNumber(self, track): self._focused = track
@@ -36,8 +47,12 @@ class FakeMixer:
     def setPluginMuteState(self, track, slot, state):
         (self._effects_off.discard if state else self._effects_off.add)((track, slot))
 
+    tempo = 140000.0
     def getTrackName(self, idx): return self._track_names.get(idx, f"Track {idx}")
-    def getTrackVolume(self, idx): return self._track_volume.get(idx, 0.78)
+    def setTrackName(self, idx, name): self._track_names[idx] = name
+    def getTrackColor(self, idx): return self.__dict__.setdefault("colors", {}).get(idx, 0x565148 - (1 << 24))
+    def setTrackColor(self, idx, color): self.__dict__.setdefault("colors", {})[idx] = color
+    def getTrackVolume(self, idx, mode=0): return _fader(self._track_volume.get(idx, 0.78), mode)
     def getTrackPan(self, idx): return self._track_pan.get(idx, 0.0)
     mute_lag = 0        # reads that still say "not muted" after muting (FL 21 does this)
 
@@ -58,7 +73,7 @@ class FakeMixer:
         self._track_pan[track] = float(value)
 
     def getCurrentTempo(self, asInt=False):
-        return 140000.0   # FL 2026 (API 45) answers in thousandths of a BPM
+        return self.tempo   # FL 2026 (API 45) answers in thousandths of a BPM
 
     _mute_reads_left = 0
 
@@ -134,7 +149,11 @@ class FakePlugins:
             return self._shown[track, slot]
         return self._chains.get(track, {}).get(slot, ("", 0))[0]
 
+    channel_params = 6      # how many controls each instrument has
+
     def getParamCount(self, track, slot):
+        if slot == -1:
+            return self.channel_params if self._channel_plugins[track] else 0
         return self._chains.get(track, {}).get(slot, ("", 0))[1]
 
     def getParamName(self, paramIndex, track, slot):
@@ -163,9 +182,12 @@ class FakeGeneral:
     def getVersion(self): return 40
 
     def processRECEvent(self, event, value, flags):
-        """Only an effect's on/off light (REC_Plug_Mute)."""
+        """Only the tempo, and an effect's on/off light (REC_Plug_Mute)."""
         import sys
         fl_mixer = sys.modules["mixer"]
+        if event == 0x40000005:
+            fl_mixer.tempo = float(value)
+            return value
         if event & 0xFFFF != 0x1F00 or event < 0x20000000:
             return 0
         track, slot = divmod((event - 0x20001F00) >> 16, 64)
@@ -178,6 +200,9 @@ class FakeTransport:
     def __init__(self):
         self._playing = False
         self._recording = False
+        self.position = 0.0
+
+    def getSongPos(self, mode=-1): return self.position
     def isPlaying(self): return 1 if self._playing else 0
     def isRecording(self): return 1 if self._recording else 0
 
@@ -196,13 +221,53 @@ class FakeChannels:
         self.names = []
         self.muted = set()
 
+        self.volume, self.pan, self.target = {}, {}, {}
+        self.solo = set()
+        self.grid = set()       # (pattern, channel, step)
+
+    def getChannelVolume(self, index, mode=0): return _fader(self.volume.get(index, 0.78125), mode)
+    def setChannelVolume(self, index, volume, pickupMode=0): self.volume[index] = volume
+    def getChannelPan(self, index): return self.pan.get(index, 0.0)
+    def setChannelPan(self, index, pan, pickupMode=0): self.pan[index] = pan
+    def isChannelSolo(self, index): return index in self.solo
+    def soloChannel(self, index): self.solo ^= {index}
+    def getTargetFxTrack(self, index): return self.target.get(index, 0)
+    def setTargetFxTrack(self, index, track): self.target[index] = track
+
+    def _step(self, index, position):
+        import sys
+        return sys.modules["patterns"].number, index, position
+
+    def getGridBit(self, index, position): return self._step(index, position) in self.grid
+
+    def setGridBit(self, index, position, value):
+        (self.grid.add if value else self.grid.discard)(self._step(index, position))
+
     def channelCount(self, globalCount=False): return len(self.names)
     def getChannelName(self, index): return self.names[index]
+    def setChannelName(self, index, name): self.names[index] = name
+    def getChannelColor(self, index): return 0x5C656A
     def isChannelMuted(self, index): return index in self.muted
 
     def muteChannel(self, index, value=-1):
         on = index not in self.muted if value == -1 else value
         (self.muted.add if on else self.muted.discard)(index)
+
+
+class FakePatterns:
+    def __init__(self): self.number, self.names, self.colors = 1, {}, {}
+    def patternNumber(self): return self.number
+    def patternMax(self): return max(self.names, default=1)
+    def isPatternDefault(self, index): return index not in self.names
+    def getPatternLength(self, index): return 4
+    def getPatternName(self, index): return self.names.get(index, "Pattern %d" % index)
+    def setPatternName(self, index, name): self.names[index] = name
+    def getPatternColor(self, index): return self.colors.get(index, 0x485156)
+    def setPatternColor(self, index, color): self.colors[index] = color
+
+    def jumpToPattern(self, index):
+        assert index >= 1, "this crashes FL"
+        self.number = index
 
 
 class FakeUI:
@@ -245,6 +310,7 @@ def install_fakes():
     sys.modules["device"] = FakeDevice()
     sys.modules["ui"] = FakeUI()
     sys.modules["channels"] = FakeChannels()
+    sys.modules["patterns"] = FakePatterns()
     for name in ("Kick", "Clap"):
         sys.modules["channels"].names.append(name)
         sys.modules["plugins"]._channel_plugins.append("")
@@ -252,5 +318,5 @@ def install_fakes():
 
 def uninstall_fakes():
     import sys
-    for name in ("mixer", "plugins", "general", "transport", "ui", "device", "channels"):
+    for name in ("mixer", "plugins", "general", "transport", "ui", "device", "channels", "patterns"):
         sys.modules.pop(name, None)

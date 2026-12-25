@@ -33,6 +33,7 @@ CURVES_DIR = Path(__file__).parent / "data" / "curves"
 
 _DIGITS = re.compile(r"\d+")
 _NUMBER = re.compile(r"[-+]?\d+(?:\.\d+)?")
+_SUFFIX = re.compile(r"\s*([^\s\[\](){}/|,;]*)")
 
 # Units the model or a plugin display may use -> (canonical unit, multiplier).
 _UNIT_ALIASES = {
@@ -65,20 +66,22 @@ def _plugin_key(name: str) -> str:
     return re.sub(r"\s+", " ", (name or "").strip().lower())
 
 
-def parse_display(text: str) -> Optional[tuple[float, str]]:
+def parse_display(text: str, prefer: str = "") -> Optional[tuple[float, str]]:
     """'1.20 kHz' -> (1200.0, 'Hz'); '-6.0 dB' -> (-6.0, 'dB'); 'Opto' -> None.
-    The unit is '' when the display carries none."""
+    The unit is '' when the display carries none. Some plugins show two values,
+    like '50% [-9.0 dB]': `prefer` picks the one in that unit."""
     if not text:
         return None
     cleaned = text.replace(",", "").replace("−", "-")
-    m = _NUMBER.search(cleaned)
-    if not m:
-        return None
-    suffix = cleaned[m.end():].strip().split(" ")[0] if cleaned[m.end():].strip() else ""
-    unit, mult = canonical_unit(suffix)
-    if suffix.lower() not in _UNIT_ALIASES:
-        unit, mult = "", 1.0
-    return float(m.group(0)) * mult, unit
+    first = None
+    for m in _NUMBER.finditer(cleaned):
+        suffix = _SUFFIX.match(cleaned, m.end()).group(1)
+        unit, mult = _UNIT_ALIASES.get(suffix.lower(), ("", 1.0))
+        shown = float(m.group(0)) * mult, unit
+        if not prefer or unit.lower() == prefer.lower():
+            return shown
+        first = first or shown
+    return first
 
 
 class Curve:

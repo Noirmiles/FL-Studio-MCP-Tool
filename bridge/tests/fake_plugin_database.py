@@ -1,6 +1,7 @@
 """FL Studio's plugin list on disk, and a picker that searches it as FL does."""
 import difflib
 import sys
+from contextlib import contextmanager
 from pathlib import Path
 
 from app.plugin_adder import PickerWindow
@@ -26,13 +27,25 @@ class FakePicker(PickerWindow):
         self.typed = ""
         self.waiting_message = None
         self.after_enter = None         # replaces what Enter does
+        self.active = "AI app"
 
     @property
     def ui(self):
         return sys.modules["ui"]
 
     def is_open(self):
+        # The real FL ignores the request while another window is active.
+        if self.active != "FL Studio":
+            self.ui.picker = None
         return self.ui.picker is not None
+
+    @contextmanager
+    def in_front(self):
+        before, self.active = self.active, "FL Studio"
+        try:
+            yield
+        finally:
+            self.active = before
 
     def message(self):
         return self.waiting_message
