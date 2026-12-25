@@ -4,7 +4,7 @@
 
 # FL Tune Support: FL Studio MCP Tool
 
-**FL Studio 用の MCP サーバー。Claude などの AI と一緒にミックスできます。**
+**FL Studio 用の MCP サーバー。Claude、ChatGPT などの AI と一緒に制作やミックスができます。**
 
 普段の言葉で頼むだけ。AI がミキサーを読み取り、FL Studio で変更し、結果を確認します。元に戻すこともできます。
 
@@ -28,6 +28,7 @@ MCP は、AI アプリが他のソフトを使うための標準的な仕組み�
 - 用途から手持ちのプラグインを検索し、エフェクトや音源を追加
 - 値の変更と、読み直しによる確認
 - ラウドネス、周波数バランス、トランジェント、ステレオ幅の測定
+- ピアノロールにメロディーやコードを書き込み、ドラムを打ち込む
 - 自分が行った変更の取り消し
 - 付属のミックスノート（英語）の検索
 
@@ -37,7 +38,7 @@ MCP は、AI アプリが他のソフトを使うための標準的な仕組み�
 - [FL Studio](https://www.image-line.com/fl-studio-download/) （2026 と 21.2.3 で動作確認済み）
 - [Python](https://www.python.org/downloads/latest/python3.13/) 3.11、3.12、3.13 のいずれか。インストール時に **Add python.exe to PATH** をオンにします
 - [loopMIDI](https://www.tobias-erichsen.de/software/loopmidi.html) （無料）
-- ローカル MCP サーバーに対応した AI アプリ。例： [Claude Code](https://code.claude.com/docs/en/setup)
+- ローカル MCP サーバーに対応した AI アプリ： [ChatGPT](https://chatgpt.com/download), [Claude](https://claude.com/download), [Claude Code](https://code.claude.com/docs/en/setup)、または他の LLM
 
 ## はじめかた
 
@@ -64,10 +65,10 @@ MCP は、AI アプリが他のソフトを使うための標準的な仕組み�
 
 ## 制限
 
-- メロディーの作成、録音、プラグインの削除はできません。
-- Hz と dB での設定は Fruity Parametric EQ 2 に対応しています。他のプラグインは 0 から 1 の値を使います。
+- 録音、プレイリストの編集、プラグインの削除はできません。
+- Hz、dB、ms、% は、数値を表示するプラグインで使えます。
 - FL Studio 21 ではセンドのオン・オフはできますが、レベルは設定できません。
-- 動作確認済みの AI アプリは Claude Code だけです。ブラウザー版の ChatGPT はまだ接続できません。
+- 動作確認済みの AI アプリは Claude Code だけです。ブラウザー版の ChatGPT はまだ接続できません。デスクトップ版 ChatGPT などのアプリも動作するはずですが、まだ確認していません。
 - 音声分析は、Windows の既定の出力で鳴っているすべての音を 4〜16 秒録音し、PC 上で測定してから録音を削除します。
 
 [免責事項](../../DISCLAIMER.md)（英語） · [MIT ライセンス](../../LICENSE)。Image-Line とは関係のない独立したプロジェクトです。

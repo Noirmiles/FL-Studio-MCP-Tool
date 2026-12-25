@@ -4,7 +4,7 @@
 
 # FL Tune Support: FL Studio MCP Tool
 
-**FL Studio 的 MCP 服务器，让 Claude 和其他 AI 工具与你一起混音。**
+**FL Studio 的 MCP 服务器。让 Claude、ChatGPT 和其他 AI 工具与你一起制作和混音。**
 
 用平常的话提出要求即可。AI 会读取混音台，在 FL Studio 中修改，检查结果，并且可以撤销。
 
@@ -28,6 +28,7 @@ MCP 是 AI 应用使用其他程序的标准方式。本服务器把 AI 应用�
 - 按用途搜索你的插件，并添加效果器和乐器
 - 修改这些数值，并重新读取以确认
 - 测量响度、频率平衡、瞬态和立体声宽度
+- 在钢琴卷帘中写旋律与和弦，并编写鼓点
 - 撤销它自己做的修改
 - 搜索自带的混音笔记（英文）
 
@@ -37,7 +38,7 @@ MCP 是 AI 应用使用其他程序的标准方式。本服务器把 AI 应用�
 - [FL Studio](https://www.image-line.com/fl-studio-download/) （已在 2026 和 21.2.3 上测试）
 - [Python](https://www.python.org/downloads/latest/python3.13/) 3.11、3.12 或 3.13。安装时请勾选 **Add python.exe to PATH**
 - [loopMIDI](https://www.tobias-erichsen.de/software/loopmidi.html) （免费）
-- 支持本地 MCP 服务器的 AI 应用，例如 [Claude Code](https://code.claude.com/docs/en/setup)
+- 支持本地 MCP 服务器的 AI 应用：[ChatGPT](https://chatgpt.com/download), [Claude](https://claude.com/download), [Claude Code](https://code.claude.com/docs/en/setup)，或其他 LLM
 
 ## 快速开始
 
@@ -64,10 +65,10 @@ MCP 是 AI 应用使用其他程序的标准方式。本服务器把 AI 应用�
 
 ## 限制
 
-- 不能写旋律、录音或移除插件。
-- Hz 和 dB 单位适用于 Fruity Parametric EQ 2。其他插件使用 0 到 1 的数值。
+- 不能录音、编排播放列表或移除插件。
+- Hz、dB、ms 和 % 适用于会显示数值的插件。
 - 在 FL Studio 21 中可以开关发送，但不能设置发送电平。
-- 目前只在 Claude Code 中测试过。浏览器中的 ChatGPT 还无法连接。
+- 目前只在 Claude Code 中测试过。浏览器中的 ChatGPT 还无法连接。ChatGPT 桌面版和其他应用应该可以使用，但尚未测试。
 - 音频分析会录制 Windows 默认输出中播放的所有声音，时长 4 到 16 秒，在你的电脑上测量后删除录音。
 
 [免责声明](../../DISCLAIMER.md)（英文） · [MIT 许可证](../../LICENSE)。本项目为独立项目，与 Image-Line 无关。

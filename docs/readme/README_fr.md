@@ -4,7 +4,7 @@
 
 # FL Tune Support: FL Studio MCP Tool
 
-**Un serveur MCP pour FL Studio. Laissez Claude et d'autres IA mixer avec vous.**
+**Un serveur MCP pour FL Studio. Laissez Claude, ChatGPT et d'autres IA produire et mixer avec vous.**
 
 Demandez avec vos propres mots. L'IA lit la table de mixage, fait le changement dans FL Studio, vérifie le résultat et peut l'annuler.
 
@@ -28,6 +28,7 @@ MCP est le moyen standard pour les applications d'IA d'utiliser d'autres program
 - Cherche dans vos plugins selon leur usage et ajoute des effets et des instruments
 - Modifie ces valeurs, puis les relit pour confirmer
 - Mesure le niveau sonore, l'équilibre des fréquences, les transitoires et la largeur stéréo
+- Écrit des mélodies et des accords dans le piano roll, et programme des batteries
 - Annule ses propres changements
 - Cherche dans les notes de mixage fournies (en anglais)
 
@@ -37,7 +38,7 @@ MCP est le moyen standard pour les applications d'IA d'utiliser d'autres program
 - [FL Studio](https://www.image-line.com/fl-studio-download/) (testé avec 2026 et 21.2.3)
 - [Python](https://www.python.org/downloads/latest/python3.13/) 3.11, 3.12 ou 3.13. Cochez **Add python.exe to PATH** à l'installation
 - [loopMIDI](https://www.tobias-erichsen.de/software/loopmidi.html) (gratuit)
-- Une application d'IA qui accepte les serveurs MCP locaux, comme [Claude Code](https://code.claude.com/docs/en/setup)
+- Une application d'IA qui accepte les serveurs MCP locaux : [ChatGPT](https://chatgpt.com/download), [Claude](https://claude.com/download), [Claude Code](https://code.claude.com/docs/en/setup) ou un autre LLM
 
 ## Premiers pas
 
@@ -64,10 +65,10 @@ Demandez ensuite : *« FL Studio est-il connecté ? »*
 
 ## Limites
 
-- Il ne peut pas écrire de mélodies, enregistrer ni supprimer des plugins.
-- Les Hz et dB fonctionnent avec Fruity Parametric EQ 2. Les autres plugins utilisent des valeurs de 0 à 1.
+- Il ne peut pas enregistrer, organiser la playlist ni supprimer des plugins.
+- Hz, dB, ms et % fonctionnent avec les plugins qui affichent un nombre.
 - Dans FL Studio 21, les envois peuvent être activés ou coupés, mais leur niveau n'est pas réglable.
-- Testé uniquement avec Claude Code. ChatGPT dans un navigateur ne peut pas encore se connecter.
+- Testé uniquement avec Claude Code. ChatGPT dans un navigateur ne peut pas encore se connecter. L'application de bureau ChatGPT et les autres devraient fonctionner, mais n'ont pas encore été testées.
 - L'analyse enregistre tout ce qui passe par la sortie Windows par défaut pendant 4 à 16 secondes, le mesure sur votre PC et supprime l'enregistrement.
 
 [Avertissement](../../DISCLAIMER.md) (en anglais) · [Licence MIT](../../LICENSE). Projet indépendant, sans lien avec Image-Line.

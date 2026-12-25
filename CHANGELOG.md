@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.1.3 (2026-12-25)
 
 - Reads, writes and changes piano-roll notes: melodies, chords, transpose,
   quantize and humanize.

@@ -4,7 +4,7 @@
 
 # FL Tune Support: FL Studio MCP Tool
 
-**Um servidor MCP para o FL Studio. Deixe o Claude e outras IAs mixarem com você.**
+**Um servidor MCP para o FL Studio. Deixe o Claude, o ChatGPT e outras IAs produzirem e mixarem com você.**
 
 Peça com suas próprias palavras. A IA lê o mixer, faz a mudança no FL Studio, confere se funcionou e pode desfazer.
 
@@ -28,6 +28,7 @@ MCP é a forma padrão de os aplicativos de IA usarem outros programas. Este ser
 - Procura nos seus plugins pela função e adiciona efeitos e instrumentos
 - Altera esses valores e os lê de novo para confirmar
 - Mede loudness, equilíbrio de frequências, transientes e largura estéreo
+- Escreve melodias e acordes no piano roll e programa baterias
 - Desfaz as próprias mudanças
 - Pesquisa nas notas de mixagem incluídas (em inglês)
 
@@ -37,7 +38,7 @@ MCP é a forma padrão de os aplicativos de IA usarem outros programas. Este ser
 - [FL Studio](https://www.image-line.com/fl-studio-download/) (testado no 2026 e no 21.2.3)
 - [Python](https://www.python.org/downloads/latest/python3.13/) 3.11, 3.12 ou 3.13. Ative **Add python.exe to PATH** na instalação
 - [loopMIDI](https://www.tobias-erichsen.de/software/loopmidi.html) (grátis)
-- Um aplicativo de IA compatível com servidores MCP locais, como [Claude Code](https://code.claude.com/docs/en/setup)
+- Um aplicativo de IA compatível com servidores MCP locais: [ChatGPT](https://chatgpt.com/download), [Claude](https://claude.com/download), [Claude Code](https://code.claude.com/docs/en/setup) ou outro LLM
 
 ## Primeiros passos
 
@@ -64,10 +65,10 @@ Depois pergunte: *"O FL Studio está conectado?"*
 
 ## Limites
 
-- Não escreve melodias, não grava e não remove plugins.
-- Hz e dB funcionam no Fruity Parametric EQ 2. Os outros plugins usam valores de 0 a 1.
+- Não grava, não organiza a playlist e não remove plugins.
+- Hz, dB, ms e % funcionam nos plugins que mostram um número.
 - No FL Studio 21, os envios podem ser ligados e desligados, mas o nível não pode ser ajustado.
-- Só foi testado com o Claude Code. O ChatGPT no navegador ainda não consegue se conectar.
+- Só foi testado com o Claude Code. O ChatGPT no navegador ainda não consegue se conectar. O ChatGPT para desktop e outros aplicativos devem funcionar, mas ainda não foram testados.
 - A análise grava tudo o que toca na saída padrão do Windows por 4 a 16 segundos, mede no seu PC e apaga a gravação.
 
 [Aviso legal](../../DISCLAIMER.md) (em inglês) · [Licença MIT](../../LICENSE). Projeto independente, sem vínculo com a Image-Line.

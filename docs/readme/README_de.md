@@ -4,7 +4,7 @@
 
 # FL Tune Support: FL Studio MCP Tool
 
-**Ein MCP-Server für FL Studio. Lass Claude und andere KI-Tools mit dir mischen.**
+**Ein MCP-Server für FL Studio. Lass Claude, ChatGPT und andere KI-Tools mit dir produzieren und mischen.**
 
 Frag einfach in deinen Worten. Die KI liest den Mixer, macht die Änderung in FL Studio, prüft das Ergebnis und kann es rückgängig machen.
 
@@ -28,6 +28,7 @@ MCP ist der Standard, mit dem KI-Apps andere Programme nutzen. Dieser Server ver
 - Sucht in deinen Plugins nach Aufgabe und fügt Effekte und Instrumente hinzu
 - Ändert diese Werte und liest sie zur Kontrolle erneut
 - Misst Lautheit, Frequenzbalance, Transienten und Stereobreite
+- Schreibt Melodien und Akkorde in die Piano Roll und programmiert Drums
 - Macht eigene Änderungen rückgängig
 - Durchsucht die enthaltenen Mixing-Notizen (auf Englisch)
 
@@ -37,7 +38,7 @@ MCP ist der Standard, mit dem KI-Apps andere Programme nutzen. Dieser Server ver
 - [FL Studio](https://www.image-line.com/fl-studio-download/) (getestet mit 2026 und 21.2.3)
 - [Python](https://www.python.org/downloads/latest/python3.13/) 3.11, 3.12 oder 3.13. Bei der Installation **Add python.exe to PATH** aktivieren
 - [loopMIDI](https://www.tobias-erichsen.de/software/loopmidi.html) (kostenlos)
-- Eine KI-App, die lokale MCP-Server unterstützt, zum Beispiel [Claude Code](https://code.claude.com/docs/en/setup)
+- Eine KI-App, die lokale MCP-Server unterstützt: [ChatGPT](https://chatgpt.com/download), [Claude](https://claude.com/download), [Claude Code](https://code.claude.com/docs/en/setup) oder ein anderes LLM
 
 ## Erste Schritte
 
@@ -64,10 +65,10 @@ Frag dann: *„Ist FL Studio verbunden?“*
 
 ## Grenzen
 
-- Es kann keine Melodien schreiben, nicht aufnehmen und keine Plugins entfernen.
-- Hz und dB funktionieren mit Fruity Parametric EQ 2. Andere Plugins nutzen Werte von 0 bis 1.
+- Es kann nicht aufnehmen, die Playlist nicht arrangieren und keine Plugins entfernen.
+- Hz, dB, ms und % funktionieren bei Plugins, die eine Zahl anzeigen.
 - In FL Studio 21 lassen sich Sends ein- und ausschalten, ihr Pegel aber nicht einstellen.
-- Bisher nur mit Claude Code getestet. ChatGPT im Browser kann sich noch nicht verbinden.
+- Bisher nur mit Claude Code getestet. ChatGPT im Browser kann sich noch nicht verbinden. Die ChatGPT-Desktop-App und andere Apps sollten funktionieren, sind aber noch nicht getestet.
 - Die Analyse nimmt 4 bis 16 Sekunden lang alles auf, was über die Windows-Standardausgabe läuft, misst es auf deinem PC und löscht die Aufnahme.
 
 [Haftungsausschluss](../../DISCLAIMER.md) (auf Englisch) · [MIT-Lizenz](../../LICENSE). Unabhängiges Projekt ohne Verbindung zu Image-Line.

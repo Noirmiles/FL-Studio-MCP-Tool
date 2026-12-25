@@ -4,10 +4,11 @@
 
 # FL Tune Support: FL Studio MCP Tool
 
-**Tell your AI what the mix needs. It makes the change in FL Studio.**
+**Tell your AI what the track needs. It makes the change in FL Studio.**
 
-Ask in plain words. Claude or another AI app reads your mixer, adds and adjusts<br />
-your plugins, checks that it worked, and can undo it.
+An FL Studio MCP server and AI assistant for mixing and beat making. Ask Claude,<br />
+ChatGPT or another AI app in plain words: it writes notes, sets up your mixer and<br />
+plugins, checks that it worked, and can undo it.
 
 [![GitHub stars](https://img.shields.io/github/stars/Noirmiles/FL-Studio-MCP-Tool?style=flat-square&logo=github)](https://github.com/Noirmiles/FL-Studio-MCP-Tool)
 [![MIT license](https://img.shields.io/github/license/Noirmiles/FL-Studio-MCP-Tool?style=flat-square&color=f4c430)](LICENSE)
@@ -29,7 +30,8 @@ your plugins, checks that it worked, and can undo it.
 [MCP](https://modelcontextprotocol.io/docs/getting-started/intro) is the
 standard way for AI apps to use other programs. This tool connects them to FL
 Studio, with exact values and no mouse clicks. The AI can read your mixer, find
-and add your plugins, change settings, measure the sound and undo its changes.
+and add your plugins, change settings, write melodies, chords and drums, measure
+the sound and undo its changes.
 
 ## Get started
 
