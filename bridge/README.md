@@ -2,12 +2,12 @@
 
 `app/mcp_server.py` gives AI tools exact control of the FL Studio mixer through
 a control-surface script (`fl/device_fltune.py`). It has no chat of its own: you
-use it from Claude or another MCP client.
+use it from ChatGPT, Claude or another MCP client.
 
 ## Setup
 
-Follow the [setup guide](../docs/setup.md). It covers Claude Code, Claude
-Desktop and other MCP clients. The client has to run on the same PC as FL Studio.
+Follow the [setup guide](../docs/setup.md). It covers ChatGPT, Codex, Claude
+Code, Claude Desktop and other MCP clients. The client has to run on the same PC as FL Studio.
 
 ## Status window
 

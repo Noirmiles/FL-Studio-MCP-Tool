@@ -56,7 +56,8 @@ assumes nothing. The short version:
    claude mcp add --scope user fltune -- "$PWD\.venv\Scripts\fltune-mcp.exe"
    ```
 
-   For Claude Desktop, follow [this step](docs/setup.md#claude-desktop).
+   For [ChatGPT](docs/setup.md#chatgpt-and-codex), [Claude Desktop](docs/setup.md#claude-desktop)
+   or [another AI app](docs/setup.md#other-ai-apps), follow its step in the guide.
 
 Then ask: *"Is FL Studio connected?"*
 
@@ -77,7 +78,7 @@ show which part needs fixing, and how. The installer adds it for you, and it's a
 | FL Studio | [image-line.com](https://www.image-line.com/fl-studio-download/) | Tested in 2026 and 21.2.3 |
 | Python 3.11, 3.12 or 3.13 | [python.org](https://www.python.org/downloads/latest/python3.13/) | Turn on **Add python.exe to PATH** in the installer |
 | loopMIDI | [tobias-erichsen.de](https://www.tobias-erichsen.de/software/loopmidi.html) | Free. Links the server to FL Studio |
-| An AI app that runs local MCP servers | [Claude Code](https://code.claude.com/docs/en/setup) or [Claude Desktop](https://claude.com/download) | See [which AI apps work](#which-ai-apps-work) |
+| An AI app, any one of these | **ChatGPT:** [desktop app](https://chatgpt.com/download) or [Codex](https://learn.chatgpt.com/docs/extend/mcp)<br>**Claude:** [desktop app](https://claude.com/download) or [Claude Code](https://code.claude.com/docs/en/setup)<br>**Other LLMs:** any app that runs local MCP servers, such as [LM Studio](https://lmstudio.ai/), [Cursor](https://cursor.com/) or [VS Code](https://code.visualstudio.com/) | See [which AI apps work](#which-ai-apps-work) |
 
 ## Showcases
 
@@ -154,8 +155,10 @@ The app has to support local MCP servers and run on the same PC as FL Studio.
 | AI app | Status |
 |---|---|
 | Claude Code | Tested |
-| Claude Desktop and other apps with local MCP servers | Should work, not tested yet |
-| ChatGPT and other AI in a browser | Can't connect yet |
+| ChatGPT desktop app and Codex | Should work, not tested yet |
+| Claude Desktop | Should work, not tested yet |
+| Other LLMs, in any app that runs local MCP servers | Should work, not tested yet |
+| ChatGPT, Claude or other AI in a browser | Can't connect yet |
 
 ## Also in the box
 

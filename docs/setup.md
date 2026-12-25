@@ -22,9 +22,14 @@ that has **MIDI settings** and MIDI scripting, and has been tested in FL Studio
   work.
 - **[loopMIDI](https://www.tobias-erichsen.de/software/loopmidi.html)**, which is
   free. It gives FL Studio and the server a cable to talk through.
-- **An AI app that can run local MCP servers**, such as
-  [Claude Code](https://code.claude.com/docs/en/setup) or
-  [Claude Desktop](https://claude.com/download).
+- **An AI app that can run local MCP servers.** Pick one:
+  - ChatGPT: the [desktop app](https://chatgpt.com/download) or
+    [Codex](https://learn.chatgpt.com/docs/extend/mcp)
+  - Claude: the [desktop app](https://claude.com/download) or
+    [Claude Code](https://code.claude.com/docs/en/setup)
+  - Another LLM: any app with local MCP servers, such as
+    [LM Studio](https://lmstudio.ai/), [Cursor](https://cursor.com/) or
+    [VS Code](https://code.visualstudio.com/)
 
 ## 2. Create the MIDI port
 
@@ -148,6 +153,27 @@ Then start Claude Code again.
 
 [Claude's help page](https://support.claude.com/en/articles/10949351-getting-started-with-local-mcp-servers-on-claude-desktop)
 has more about local servers.
+
+### ChatGPT and Codex
+
+If you have the Codex command line, run this in the `bridge` folder:
+
+```powershell
+codex mcp add fltune -- "$PWD\.venv\Scripts\fltune-mcp.exe"
+```
+
+If you only have the ChatGPT desktop app, open the file
+`%USERPROFILE%\.codex\config.toml` in Notepad, creating it if it isn't there.
+Add this with the real path to your `bridge` folder, keeping the single quotes:
+
+```toml
+[mcp_servers.fltune]
+command = 'C:\path\to\bridge\.venv\Scripts\fltune-mcp.exe'
+```
+
+Then quit the app completely and open it again. The desktop app and Codex
+[share this setting](https://learn.chatgpt.com/docs/extend/mcp). This hasn't been
+tested with FL Studio yet. ChatGPT in a browser can't reach programs on your PC.
 
 ### Other AI apps
 
