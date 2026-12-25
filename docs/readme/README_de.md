@@ -2,14 +2,14 @@
 
 <img src="../assets/logo.png" alt="FL Tune Support" width="140">
 
-# FL Tune Support
+# FL Tune Support: FL Studio MCP Tool
 
 **Ein MCP-Server für FL Studio. Lass Claude und andere KI-Tools mit dir mischen.**
 
 Frag einfach in deinen Worten. Die KI liest den Mixer, macht die Änderung in FL Studio, prüft das Ergebnis und kann es rückgängig machen.
 
-[![GitHub stars](https://img.shields.io/github/stars/Noirmiles/fl-tune-support?style=flat-square&logo=github)](https://github.com/Noirmiles/fl-tune-support)
-[![MIT](https://img.shields.io/github/license/Noirmiles/fl-tune-support?style=flat-square&color=f4c430)](../../LICENSE)
+[![GitHub stars](https://img.shields.io/github/stars/Noirmiles/FL-Studio-MCP-Tool?style=flat-square&logo=github)](https://github.com/Noirmiles/FL-Studio-MCP-Tool)
+[![MIT](https://img.shields.io/github/license/Noirmiles/FL-Studio-MCP-Tool?style=flat-square&color=f4c430)](../../LICENSE)
 ![Windows 11](../assets/windows.svg)
 
 <sub>[English](../../README.md) · [Español](README_es.md) · [Português (Brasil)](README_pt-BR.md) · [Français](README_fr.md) · **Deutsch** · [日本語](README_ja.md) · [简体中文](README_zh.md)</sub>
@@ -45,7 +45,7 @@ Die [Schritt-für-Schritt-Anleitung](../setup.md) (auf Englisch) enthält Bilder
 
 1. Installiere die Software oben und öffne FL Studio einmal.
 2. Gib in loopMIDI `FLTune-Midi` ein und klicke auf **+**. Lass loopMIDI geöffnet.
-3. [Lade das Projekt herunter](https://github.com/Noirmiles/fl-tune-support/archive/refs/heads/main.zip), entpacke es in einen festen Ordner, öffne PowerShell im Ordner `bridge` und führe aus:
+3. [Lade das Projekt herunter](https://github.com/Noirmiles/FL-Studio-MCP-Tool/archive/refs/heads/main.zip), entpacke es in einen festen Ordner, öffne PowerShell im Ordner `bridge` und führe aus:
 
    ```powershell
    powershell -ExecutionPolicy Bypass -File .\install.ps1

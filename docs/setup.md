@@ -41,7 +41,7 @@ left over from an older version.
 
 ## 3. Install the server
 
-1. [Download the project](https://github.com/Noirmiles/fl-tune-support/archive/refs/heads/main.zip)
+1. [Download the project](https://github.com/Noirmiles/FL-Studio-MCP-Tool/archive/refs/heads/main.zip)
    and unzip it somewhere permanent, such as your Documents folder. If you move
    it later, you have to install it again.
 2. Open the unzipped folder, then the `bridge` folder inside it.

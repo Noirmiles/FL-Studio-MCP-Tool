@@ -2,14 +2,14 @@
 
 <img src="../assets/logo.png" alt="FL Tune Support" width="140">
 
-# FL Tune Support
+# FL Tune Support: FL Studio MCP Tool
 
 **FL Studio 的 MCP 服务器，让 Claude 和其他 AI 工具与你一起混音。**
 
 用平常的话提出要求即可。AI 会读取混音台，在 FL Studio 中修改，检查结果，并且可以撤销。
 
-[![GitHub stars](https://img.shields.io/github/stars/Noirmiles/fl-tune-support?style=flat-square&logo=github)](https://github.com/Noirmiles/fl-tune-support)
-[![MIT](https://img.shields.io/github/license/Noirmiles/fl-tune-support?style=flat-square&color=f4c430)](../../LICENSE)
+[![GitHub stars](https://img.shields.io/github/stars/Noirmiles/FL-Studio-MCP-Tool?style=flat-square&logo=github)](https://github.com/Noirmiles/FL-Studio-MCP-Tool)
+[![MIT](https://img.shields.io/github/license/Noirmiles/FL-Studio-MCP-Tool?style=flat-square&color=f4c430)](../../LICENSE)
 ![Windows 11](../assets/windows.svg)
 
 <sub>[English](../../README.md) · [Español](README_es.md) · [Português (Brasil)](README_pt-BR.md) · [Français](README_fr.md) · [Deutsch](README_de.md) · [日本語](README_ja.md) · **简体中文**</sub>
@@ -45,7 +45,7 @@ MCP 是 AI 应用使用其他程序的标准方式。本服务器把 AI 应用�
 
 1. 安装上述软件，并打开一次 FL Studio。
 2. 在 loopMIDI 中输入 `FLTune-Midi`，点击 **+**。让 loopMIDI 保持运行。
-3. [下载本项目](https://github.com/Noirmiles/fl-tune-support/archive/refs/heads/main.zip)，解压到固定位置，在其中的 `bridge` 文件夹打开 PowerShell 并运行：
+3. [下载本项目](https://github.com/Noirmiles/FL-Studio-MCP-Tool/archive/refs/heads/main.zip)，解压到固定位置，在其中的 `bridge` 文件夹打开 PowerShell 并运行：
 
    ```powershell
    powershell -ExecutionPolicy Bypass -File .\install.ps1

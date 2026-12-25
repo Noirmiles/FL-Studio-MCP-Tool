@@ -1,7 +1,7 @@
 # install.ps1 - Sync device_fltune.py from this repo to FL Studio's Hardware folder.
 #
 # Run from anywhere:
-#   cd C:\path\to\fl-tune-support\bridge
+#   cd C:\path\to\FL-Studio-MCP-Tool\bridge
 #   .\install.ps1
 #
 # Then restart FL Studio so it picks up the new script.

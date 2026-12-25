@@ -2,14 +2,14 @@
 
 <img src="../assets/logo.png" alt="FL Tune Support" width="140">
 
-# FL Tune Support
+# FL Tune Support: FL Studio MCP Tool
 
 **FL Studio 用の MCP サーバー。Claude などの AI と一緒にミックスできます。**
 
 普段の言葉で頼むだけ。AI がミキサーを読み取り、FL Studio で変更し、結果を確認します。元に戻すこともできます。
 
-[![GitHub stars](https://img.shields.io/github/stars/Noirmiles/fl-tune-support?style=flat-square&logo=github)](https://github.com/Noirmiles/fl-tune-support)
-[![MIT](https://img.shields.io/github/license/Noirmiles/fl-tune-support?style=flat-square&color=f4c430)](../../LICENSE)
+[![GitHub stars](https://img.shields.io/github/stars/Noirmiles/FL-Studio-MCP-Tool?style=flat-square&logo=github)](https://github.com/Noirmiles/FL-Studio-MCP-Tool)
+[![MIT](https://img.shields.io/github/license/Noirmiles/FL-Studio-MCP-Tool?style=flat-square&color=f4c430)](../../LICENSE)
 ![Windows 11](../assets/windows.svg)
 
 <sub>[English](../../README.md) · [Español](README_es.md) · [Português (Brasil)](README_pt-BR.md) · [Français](README_fr.md) · [Deutsch](README_de.md) · **日本語** · [简体中文](README_zh.md)</sub>
@@ -45,7 +45,7 @@ MCP は、AI アプリが他のソフトを使うための標準的な仕組み�
 
 1. 上記のソフトをインストールし、FL Studio を一度起動します。
 2. loopMIDI で `FLTune-Midi` と入力し、**+** をクリックします。loopMIDI は起動したままにします。
-3. [プロジェクトをダウンロード](https://github.com/Noirmiles/fl-tune-support/archive/refs/heads/main.zip)し、移動しない場所に展開します。`bridge` フォルダーで PowerShell を開き、次を実行します：
+3. [プロジェクトをダウンロード](https://github.com/Noirmiles/FL-Studio-MCP-Tool/archive/refs/heads/main.zip)し、移動しない場所に展開します。`bridge` フォルダーで PowerShell を開き、次を実行します：
 
    ```powershell
    powershell -ExecutionPolicy Bypass -File .\install.ps1

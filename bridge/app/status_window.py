@@ -22,7 +22,7 @@ from app.plugin_library import EFFECT, INSTRUMENT, PluginLibrary
 from app.status import BAD, OK, Check, Checker
 
 CHECK_EVERY_S = 5
-GUIDE = "https://github.com/Noirmiles/fl-tune-support/blob/main/docs/setup.md"
+GUIDE = "https://github.com/Noirmiles/FL-Studio-MCP-Tool/blob/main/docs/setup.md"
 LINKS = {
     "get_loopmidi": "https://www.tobias-erichsen.de/software/loopmidi.html",
     "help_port": GUIDE + "#2-create-the-midi-port",
