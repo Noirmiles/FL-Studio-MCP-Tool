@@ -89,6 +89,8 @@ read back after the change.
 <img src="docs/assets/show-reverb.jpg" alt="Asked for a subtle reverb on track 2, the AI adds Fruity Reeverb 2 and lowers its wet level from 50% to 20%. The plugin is open in FL Studio." width="800" />
 
 The AI picks from the plugins you own, adds one to the track and adjusts it.
+FL Studio's scripting has no command for adding plugins, so this tool goes
+through FL's own plugin picker, then checks that the right one loaded.
 
 ### Levels: change the mixer
 
