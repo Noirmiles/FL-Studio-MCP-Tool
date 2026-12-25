@@ -5,6 +5,7 @@ from contextlib import contextmanager
 from pathlib import Path
 
 from app.plugin_adder import PickerWindow
+from app.project_file import _events
 
 
 def add_plugin(database: Path, name: str, kind="Effects", folder="VST3", vendor="", category="",
@@ -19,6 +20,21 @@ def add_plugin(database: Path, name: str, kind="Effects", folder="VST3", vendor=
         mine.parent.mkdir(parents=True, exist_ok=True)
         mine.write_bytes(name.encode())
     return path
+
+
+def add_channel(name, kind):
+    """As FL does it: undoable, and only clips of that kind are shown afterwards."""
+    rack, plugins = sys.modules["channels"], sys.modules["plugins"]
+    at = len(rack.names)
+    rack.names.append(name)
+    plugins._channel_plugins.append("")
+    rack._kinds()[at] = kind
+    if kind:
+        rack.only = kind
+
+    def back():
+        del rack.names[at], plugins._channel_plugins[at], rack._kinds()[at]
+    sys.modules["general"].did(back)
 
 
 class FakePicker(PickerWindow):
@@ -65,7 +81,18 @@ class FakePicker(PickerWindow):
         entries = {p.stem: p for p in root.rglob("*.fst")}
         closest = difflib.get_close_matches(typed, entries, n=1, cutoff=0)
         if closest:
-            self.load(entries[closest[0]].read_bytes().decode(), closest[0], kind)
+            data = entries[closest[0]].read_bytes()
+            if data.startswith(b"FLhd"):
+                self.load_sound(data, closest[0])
+            else:
+                self.load(data.decode(), closest[0], kind)
+
+    @staticmethod
+    def load_sound(preset, shown):
+        events, rack = dict(_events(preset, 22)), sys.modules["channels"]
+        same = [n for n in rack.names if n.split(" #")[0].strip() == shown.strip()]
+        add_channel(shown + (f" #{len(same) + 1}" if same else ""), events[21])
+        rack.__dict__.setdefault("sounds", {})[len(rack.names) - 1] = events[196].decode("utf-16-le").rstrip("\0")
 
     @staticmethod
     def load(plugin, shown, is_effect):

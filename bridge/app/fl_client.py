@@ -17,6 +17,7 @@ from __future__ import annotations
 import json
 import logging
 import os
+import re
 import threading
 import time
 import uuid
@@ -32,6 +33,18 @@ _log = logging.getLogger(__name__)
 def _get_midi():
     from app import midi_out
     return midi_out
+
+
+def undo_head(undo: str) -> tuple[int, int]:
+    """The newest change still in place, and the length of FL's undo list."""
+    level, count, position = (int(n) for n in re.split("[/@]", undo))
+    return position - (level - 1), count
+
+
+def undo_steps(before: str, after: str) -> int:
+    """How many changes FL added to its undo list between two positions."""
+    (a, _), (b, count) = undo_head(before), undo_head(after)
+    return b - a if b >= a else b - a + count   # a full list starts over at 0
 
 
 class FLClientError(Exception):
@@ -136,6 +149,15 @@ class ChannelStrip:
 
 
 @dataclass(frozen=True)
+class SongState:
+    changed: bool               # since the project was last saved
+    undo: str                   # where FL's undo list stands, such as "1/5@5"
+    ppq: int
+    ticks_per_bar: int
+    length: int                 # where the last clip ends, in ticks
+
+
+@dataclass(frozen=True)
 class Steps:
     pattern: int
     pattern_name: str
@@ -155,6 +177,14 @@ class Look:
     """A track's, channel's or pattern's name and colour (0xRRGGBB)."""
     name: str
     color: int
+
+
+@dataclass(frozen=True)
+class Setting:
+    """One setting around a write, as FL counts it, and how FL shows it now."""
+    before: float
+    after: float
+    shown: str = ""
 
 
 @dataclass(frozen=True)
@@ -624,6 +654,18 @@ class FLClient:
         except (TypeError, KeyError, ValueError) as exc:
             raise FLClientError(f"FL returned unexpected get_channels shape: {exc}") from exc
 
+    def count_channels(self) -> int:
+        """All of them, including those the channel rack's filter hides."""
+        return int(self._request({"op": "get_channels"})["count"])
+
+    def channel_kind(self, channel: int) -> int:
+        """0 sampler, 2 generator, 3 layer, 4 audio clip, 5 automation clip."""
+        return int(self._request({"op": "get_channels"})["kinds"][channel])
+
+    def show_channel(self, channel: int, expect_name: str) -> None:
+        """Open a channel's own window."""
+        self._request({"op": "close_editor", "channel": int(channel), "expect_name": expect_name, "open": True})
+
     def focus_mixer(self, track: int) -> None:
         self._request({"op": "focus_mixer", "track": int(track)})
 
@@ -652,6 +694,118 @@ class FLClient:
     def mute_channel(self, channel: int, on: bool, expect_name: str) -> WriteEcho:
         return self._write({"op": "mute_channel", "channel": int(channel), "on": 1 if on else 0,
                             "expect_name": expect_name})
+
+    # --- menus and the playlist (see app/fl_menus.py and app/playlist.py) -
+
+    def focus_plugin(self, track: int, slot: int, expect_plugin: str) -> None:
+        self._request({"op": "focus_plugin", "track": int(track), "slot": int(slot),
+                       "expect_plugin": expect_plugin})
+
+    def show_window(self, window: str) -> None:
+        """`window` is channel_rack or playlist."""
+        self._request({"op": "show_window", "window": window})
+
+    def open_menu(self, window: str, track: Optional[int] = None, slot: Optional[int] = None) -> None:
+        """Open the playlist's menu, or with window "plugin" that effect's."""
+        payload: dict = {"op": "open_menu", "window": window}
+        if track is not None and slot is not None:
+            payload.update(track=int(track), slot=int(slot))
+        self._request(payload)
+
+    def select_channel(self, channel: int, expect_name: str) -> list[int]:
+        return self._request({"op": "select_channel", "channel": int(channel),
+                              "expect_name": expect_name})["selected"]
+
+    def selected_channels(self) -> list[int]:
+        return self._request({"op": "select_channel"})["selected"]
+
+    def close_editor(self, channel: int) -> None:
+        self._request({"op": "close_editor", "channel": int(channel)})
+
+    def get_song_state(self) -> SongState:
+        resp = self._request({"op": "get_song_state"})
+        try:
+            return SongState(bool(resp["changed"]), str(resp["undo"]), int(resp["ppq"]), int(resp["ticks_per_bar"]),
+                             max(0, int(resp["length"])))
+        except (TypeError, KeyError, ValueError) as exc:
+            raise FLClientError(f"FL returned unexpected get_song_state shape: {exc}") from exc
+
+    def get_playlist_tracks(self, count: int) -> list[str]:
+        return [str(n) for n in self._request({"op": "get_playlist_tracks", "count": int(count)})["names"]]
+
+    def scroll_playlist(self, bar: Optional[int] = None, track: Optional[int] = None, zoom: int = 0) -> None:
+        payload: dict = {"op": "scroll_playlist", "zoom": int(zoom)}
+        if bar is not None:
+            payload["bar"] = int(bar)
+        if track is not None:
+            payload["track"] = int(track)
+        self._request(payload)
+
+    def select_time(self, start: int, end: int) -> bool:
+        """Select a stretch of the song, in ticks; -1, -1 for none. False if this FL's scripts can't."""
+        return bool(self._request({"op": "select_time", "start": int(start), "end": int(end)})["done"])
+
+    def selected_time(self) -> tuple[int, int]:
+        start, end = self._request({"op": "select_time"})["selected"]
+        return int(start), int(end)
+
+    def undo_steps(self, steps: int, expect: str) -> str:
+        """Take back FL's last changes, unless its undo list has moved on from `expect`."""
+        for _ in range(steps):
+            self._request({"op": "undo_step", "expect": expect})
+            deadline = time.monotonic() + 3
+            while (now := self.get_song_state().undo) == expect:
+                if time.monotonic() > deadline:
+                    raise FLClientError("FL Studio didn't undo the change")
+                time.sleep(0.03)
+            expect = now
+        return expect
+
+    # --- single settings -------------------------------------------------
+
+    def control(self, what: str, index: int = 0, part: int = 0, value: Optional[float] = None,
+                hz: Optional[float] = None, expect_plugin: Optional[str] = None) -> Setting:
+        """Read a setting the script knows by name, and change it if a value is given."""
+        payload: dict = {"op": "control", "what": what, "index": int(index), "part": int(part)}
+        for key, v in (("value", value), ("hz", hz), ("expect_plugin", expect_plugin)):
+            if v is not None:
+                payload[key] = v
+        resp = self._request(payload)
+        return Setting(float(resp["before"]), float(resp["after"]), str(resp.get("shown", "")))
+
+    def step_details(self, channel: int, detail: str, count: int, expect_name: str,
+                     values: Optional[list[Optional[int]]] = None,
+                     expect_pattern: Optional[int] = None) -> tuple[int, list, list]:
+        """Pattern, and a value for each step that is on: before and after."""
+        payload: dict = {"op": "step_details", "channel": int(channel), "detail": detail, "count": int(count),
+                         "expect_name": expect_name}
+        for key, v in (("values", values), ("expect_pattern", expect_pattern)):
+            if v is not None:
+                payload[key] = v
+        resp = self._request(payload)
+        return int(resp["pattern"]), list(resp["before"]), list(resp["after"])
+
+    def get_markers(self) -> list[str]:
+        return [str(n) for n in self._request({"op": "get_markers"})["names"]]
+
+    def add_marker(self, at: int, name: str) -> None:
+        self._request({"op": "add_marker", "at": int(at), "name": name})
+
+    def clone_pattern(self, number: int) -> None:
+        self._request({"op": "clone_pattern", "pattern": int(number)})
+
+    def preset(self, track: int, slot: int, expect_plugin: str, step: Optional[int] = None) -> tuple[str, int]:
+        """The preset's name, which FL updates a moment late, and how many there are."""
+        payload: dict = {"op": "preset", "track": int(track), "slot": int(slot), "expect_plugin": expect_plugin}
+        if step is not None:
+            payload["step"] = step
+        resp = self._request(payload)
+        return str(resp["name"]), int(resp["count"])
+
+    def play_note(self, channel: int, note: int, velocity: int, expect_name: str) -> None:
+        """Velocity 0 lets the note go."""
+        self._request({"op": "play_note", "channel": int(channel), "note": int(note),
+                       "velocity": int(velocity), "expect_name": expect_name})
 
     # --- channel rack ----------------------------------------------------
 
@@ -711,7 +865,7 @@ class FLClient:
 
     def set_look(self, kind: str, index: int, name: Optional[str] = None, color: Optional[int] = None,
                  expect_name: Optional[str] = None) -> tuple[Look, Look]:
-        """Name or colour a "track", "channel" or "pattern". Gives (before, after)."""
+        """Name or colour a "track", "channel", "pattern" or "playlist_track". Gives (before, after)."""
         payload: dict = {"op": "set_look", "kind": kind, "index": int(index)}
         for key, value in (("name", name), ("color", color), ("expect_name", expect_name)):
             if value is not None:

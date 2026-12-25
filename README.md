@@ -14,6 +14,7 @@ plugins, checks that it worked, and can undo it.
 [![MIT license](https://img.shields.io/github/license/Noirmiles/FL-Studio-MCP-Tool?style=flat-square&color=f4c430)](LICENSE)
 [![Tests](https://img.shields.io/github/actions/workflow/status/Noirmiles/FL-Studio-MCP-Tool/ci.yml?branch=main&style=flat-square&label=tests)](https://github.com/Noirmiles/FL-Studio-MCP-Tool/actions/workflows/ci.yml)
 [![Works on Windows 11](docs/assets/windows.svg)](#required-software)
+[![Total control mapping](https://img.shields.io/endpoint?url=https%3A%2F%2Fraw.githubusercontent.com%2FNoirmiles%2FFL-Studio-MCP-Tool%2Fmain%2Fdocs%2Fassets%2Fcontrol-map.json&style=flat-square)](docs/control-map.md)
 
 <sub>**English** · [Español](docs/readme/README_es.md) · [Português (Brasil)](docs/readme/README_pt-BR.md) · [Français](docs/readme/README_fr.md) · [Deutsch](docs/readme/README_de.md) · [日本語](docs/readme/README_ja.md) · [简体中文](docs/readme/README_zh.md)</sub>
 
@@ -136,17 +137,36 @@ measurements, so trust your ears.
 | *"What do I have that removes clicks?"* | Searches your own plugins by what they do |
 | *"Make the vocal clearer and get rid of the clicks"* | Picks from your plugins, adds them to the track and adjusts them |
 | *"Do I have anything like Chris Lord-Alge's gear?"* | Matches your plugins to the gear in the mixing notes |
+| *"Sidechain the chords to the kick so they pump"* | Sets up Fruity Limiter with your threshold, ratio and knee |
+| *"What's in my arrangement?"* | Reads the playlist: every clip, where it starts and how long it is |
+| *"Add a 4 bar intro that loops the melody"* | Moves the song later and places the clips |
+| *"Cut two bars out of that sample and loop them"* | Trims, splits, moves and mutes clips, audio too |
+| *"Find a vinyl crackle and put it under the intro"* | Searches your sound folders, and places audio in the playlist |
+| *"Load a kick, snare and hi-hat from my samples"* | Adds each one as a channel, on the mixer track you want |
+| *"Open the filter over the 8 bar build-up"* | Draws an automation clip for any knob, volume or pan |
+| *"Export it as a WAV and MP3, with stems"* | Exports to a new folder, with one file per mixer track if you want |
+| *"Take bars 9 to 16 out of the song"* | Removes them and closes the gap |
+| *"Loop the drop while I listen"* | Repeats those bars, or jumps to any bar |
+| *"Make the hi-hats swing and vary their velocity"* | Sets swing, and each step's velocity, pan and pitch |
+| *"Delete the reverb on track 2"* | Removes effects and channels, or clones a channel |
 | *"Undo that"* | Puts the old values back, and switches added effects off |
 | *"How do people usually EQ an 808?"* | Searches the bundled mixing notes |
 
-It can't record, arrange the playlist or remove plugins.
+It can't record or split a finished song into stems yet.
+
+### Total control mapping
+
+The goal is to control all of FL Studio. The [control map](docs/control-map.md)
+lists what works and what's missing, area by area, and the badge at the top of this
+page shows how far it is. Every missing control says where to start, so pick one and
+[send a pull request](CONTRIBUTING.md).
 
 ## Compatibility
 
 | FL Studio | Works | Limits |
 |---|---|---|
 | 2026 | Yes | None known |
-| 21.2.3 | Yes | Sends can be switched on and off, but their level can't be set |
+| 21.2.3 | Yes | None known |
 
 Other builds with MIDI settings and MIDI scripting should work, but haven't been
 tested. macOS and Linux aren't supported.
@@ -179,8 +199,17 @@ Waves, FabFilter, Soundtoys, Valhalla, Plugin Alliance, iZotope, Eventide, IK
 Multimedia and Antares. Hz, dB, ms and % work wherever the plugin shows a number.
 
 **What does undo cover?** Everything except play and stop, until the server
-stops. FL Studio doesn't let scripts remove plugins, so undo switches an added
-effect off, or mutes an added instrument. Delete it yourself if you don't want it.
+stops. Undoing an added plugin only switches it off, or mutes its channel. Ask to
+delete it if you don't want it. If you changed something by hand in between,
+undoing a playlist edit or a deleted plugin is left to FL Studio's own undo.
+
+**Can it see my playlist while the project is open?** Yes. It reads the clips from
+your saved project. If something changed since, it also looks at the playlist on
+screen, which can take up to a minute in a big project. It never saves for you.
+
+**Something went wrong. What do I send you?** Open **FL Tune Support** from the
+Start menu, click **Copy error report** and paste it into an
+[issue](https://github.com/Noirmiles/FL-Studio-MCP-Tool/issues/new/choose).
 
 **What happens while it adds a plugin?** FL Studio's plugin picker opens for a
 few seconds. Leave the mouse and keyboard alone until it closes, and don't

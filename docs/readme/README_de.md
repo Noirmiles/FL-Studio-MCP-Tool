@@ -29,6 +29,10 @@ MCP ist der Standard, mit dem KI-Apps andere Programme nutzen. Dieser Server ver
 - Ändert diese Werte und liest sie zur Kontrolle erneut
 - Misst Lautheit, Frequenzbalance, Transienten und Stereobreite
 - Schreibt Melodien und Akkorde in die Piano Roll und programmiert Drums
+- Richtet Sidechains mit Fruity Limiter ein
+- Liest die Playlist, platziert und entfernt Clips und schafft Platz für ein Intro
+- Kürzt, teilt, verschiebt und wiederholt Clips, auch Audio
+- Löscht Effekte und Kanäle oder klont Kanäle
 - Macht eigene Änderungen rückgängig
 - Durchsucht die enthaltenen Mixing-Notizen (auf Englisch)
 
@@ -65,9 +69,8 @@ Frag dann: *„Ist FL Studio verbunden?“*
 
 ## Grenzen
 
-- Es kann nicht aufnehmen, die Playlist nicht arrangieren und keine Plugins entfernen.
+- Es kann nicht aufnehmen und einen fertigen Song nicht in Stems trennen.
 - Hz, dB, ms und % funktionieren bei Plugins, die eine Zahl anzeigen.
-- In FL Studio 21 lassen sich Sends ein- und ausschalten, ihr Pegel aber nicht einstellen.
 - Bisher nur mit Claude Code getestet. ChatGPT im Browser kann sich noch nicht verbinden. Die ChatGPT-Desktop-App und andere Apps sollten funktionieren, sind aber noch nicht getestet.
 - Die Analyse nimmt 4 bis 16 Sekunden lang alles auf, was über die Windows-Standardausgabe läuft, misst es auf deinem PC und löscht die Aufnahme.
 

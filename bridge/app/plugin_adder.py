@@ -8,6 +8,8 @@ the picker's window, so the mouse and keyboard are left alone.
 The picker only searches the plugins in the user's FL folders, and takes the
 closest name when nothing fits. So each add puts a copy of the plugin's entry
 there under a name nothing else has, and removes it afterwards.
+
+Sounds go the same way: the entry is then a preset for a channel that plays them.
 """
 from __future__ import annotations
 
@@ -24,7 +26,8 @@ from pathlib import Path
 from typing import Iterator, Optional
 
 from app.fl_client import FLClient, FLClientError
-from app.plugin_library import FOLDERS, Plugin
+from app.fl_files import AUDIO_CLIP, SAMPLER, sound_preset
+from app.plugin_library import FOLDERS, INSTRUMENT, Plugin
 from app.status import process_path
 
 _log = logging.getLogger(__name__)
@@ -178,15 +181,18 @@ def clean_up(folder: Path, wait_s: float = 3.0) -> None:
 
 
 @contextmanager
-def temporary_entry(database: Path, plugin: Plugin) -> Iterator[str]:
-    """List the plugin under a unique name for a moment; gives that name."""
+def temporary_entry(database: Path, plugin: Plugin, preset: Optional[bytes] = None) -> Iterator[str]:
+    """List the plugin (or this preset) under a unique name for a moment; gives that name."""
     folder = database / FOLDERS[plugin.kind] / TEMP_FOLDER
     name = plugin.name + SUFFIX
     clean_up(folder)
     try:
         try:
             folder.mkdir(parents=True, exist_ok=True)
-            shutil.copyfile(plugin.path, folder / f"{name}.fst")
+            if preset is None:
+                shutil.copyfile(plugin.path, folder / f"{name}.fst")
+            else:
+                (folder / f"{name}.fst").write_bytes(preset)
         except OSError as exc:
             raise PluginAddError(f"Couldn't prepare FL Studio's plugin list: {exc}. "
                                  "Nothing was added.") from exc
@@ -261,7 +267,30 @@ class PluginAdder:
                "Make sure FL Studio isn't minimized or showing a message")
         return f"FL Studio didn't add {plugin.name}. Nothing was changed. {why}, then try again."
 
-    def _pick(self, plugin: Plugin, track: Optional[int], look, right) -> list:
+    def add_sound(self, sound: Path, clip: bool = False) -> Added:
+        """Add a channel that plays a file: a sampler, or an audio clip for the playlist.
+
+        FL then only shows channels of that kind, which the caller has to undo."""
+        # The name is typed into the picker, so keep to what any keyboard has.
+        name = re.sub(r"[^ -~]|#", "", sound.stem).strip()[:40].strip() or "Sound"
+        entry = Plugin(name, INSTRUMENT, "", (), sound, False)
+        before = self._client.count_channels()
+
+        def new_channels():
+            now = self._client.get_channels()
+            return now[-1:] if self._client.count_channels() > before and now else []
+
+        def right(c) -> bool:
+            return re.sub(r"\s*#\d+$", "", c.name).strip() == name
+
+        for channel in self._pick(entry, None, new_channels, right, sound_preset(sound, AUDIO_CLIP if clip else SAMPLER)):
+            if right(channel):
+                return Added("", channel=before)        # new channels go to the end of the rack
+            raise PluginAddError(f"FL Studio added {channel.plugin_name or channel.name} instead of {name}. "
+                                 "Delete the last channel in the rack.")
+        raise PluginAddError(self._nothing(entry))
+
+    def _pick(self, plugin: Plugin, track: Optional[int], look, right, preset: Optional[bytes] = None) -> list:
         """Choose the plugin in the picker and wait. Gives what `look` finds,
         as soon as it is `right` or has had time to become so."""
         message = self._window.message()
@@ -272,7 +301,7 @@ class PluginAdder:
         if not self._until(lambda: not self._window.is_open(), 3):
             raise PluginAddError("FL Studio's plugin picker is already open. Nothing was added. "
                                  "Close it first.")
-        with temporary_entry(self._database, plugin) as name:
+        with temporary_entry(self._database, plugin, preset) as name:
             with self._window.in_front():
                 self._open(track)
                 if not self._until(self._window.is_open, 4):

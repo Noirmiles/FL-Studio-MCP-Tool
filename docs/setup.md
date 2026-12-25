@@ -116,8 +116,7 @@ come back over the same MIDI port. Both sides need the same port number:
 
 <sub>Shown in FL Studio 2026, before a number is set.</sub>
 
-Then close FL Studio normally, so it saves the settings, and start it again. FL
-Studio 21 can switch sends on and off but can't set send levels.
+Then close FL Studio normally, so it saves the settings, and start it again.
 
 ## 5. Connect your AI app
 
@@ -198,6 +197,11 @@ Download the new version, run `install.ps1` again as in step 3, and restart FL
 Studio. If the new version is in a different folder, repeat step 5 too.
 
 ## Troubleshooting
+
+**Something else fails.** Open **FL Tune Support** from the Start menu and click
+**Copy error report**. Read it through, then paste it into a
+[new issue](https://github.com/Noirmiles/FL-Studio-MCP-Tool/issues/new/choose). Your
+AI app can fetch it too: *"Get the FL Studio error report."*
 
 **A plugin can't be added.** Don't minimize FL Studio, and close any message it
 is showing. If the plugin asks for a license or shows an error, open it by hand

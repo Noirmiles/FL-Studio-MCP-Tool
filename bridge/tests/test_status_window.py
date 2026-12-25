@@ -89,6 +89,17 @@ def test_install_error_is_explained(root, monkeypatch):
     assert shown == ["Open FL Studio once"]
 
 
+def test_error_report_goes_to_the_clipboard(root, tmp_path):
+    checker = FakeChecker(checks(*[OK] * 7))
+    checker.client = type("Client", (), {"bridge_dir": tmp_path})()
+    window = status_window.StatusWindow(root, checker, dark=False)
+    window.show(checks(*[OK] * 7), "Ready")
+    window.report_button.invoke()
+    text = root.clipboard_get()
+    assert text.startswith("FL Tune Support: ") and text.count(": ok") == 7
+    assert window.report_button["text"] == "Copied"
+
+
 def test_every_action_is_handled():
     import inspect
     import re

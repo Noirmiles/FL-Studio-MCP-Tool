@@ -36,10 +36,37 @@ class FakeMixer:
 
     def getTrackPeaks(self, track, mode): return self.peaks.get(track, 0.0) * (1 if mode else 0.5)
     def trackCount(self): return self._track_count
+    active = None
+    def focusEditor(self, track, slot): self.active = (track, slot)
+    def getActiveEffectIndex(self): return self.active
     def trackNumber(self): return self._focused
     def setTrackNumber(self, track): self._focused = track
 
     def getTrackPluginId(self, track, slot): return (track * 64 + slot) << 16
+
+    def getEventIDValueString(self, event, value):
+        """Only the equalizer's frequency has a display here: 10 Hz to 16 kHz."""
+        return "%dHz" % round(10 + 15990 * (value / 65536) ** 3.481) if 0x1FD8 <= event & 0xFFFF < 0x1FDB else ""
+
+    # stereo image and the switch for all effects: (setting, track) -> value
+    def _image(self, what, track): return self.__dict__.setdefault("image", {}).get((what, track), what == "slots")
+
+    def _set_image(self, what, track, value):
+        self._image(what, track)
+        self.image[what, track] = value
+
+    def getTrackStereoSep(self, track): return float(self._image("stereo", track))
+
+    def setTrackStereoSep(self, track, value):
+        assert -1 <= value <= 1, value
+        self._set_image("stereo", track, value)
+
+    def isTrackSwapChannels(self, track): return int(self._image("swap", track))
+    def swapTrackChannels(self, track, value): self._set_image("swap", track, value)
+    def isTrackRevPolarity(self, track): return int(self._image("invert", track))
+    def revTrackPolarity(self, track, value): self._set_image("invert", track, value)
+    def isTrackSlotsEnabled(self, track): return int(self._image("slots", track))
+    def enableTrackSlots(self, track, value): self._set_image("slots", track, value)
 
     # Effect slots: despite the name, state 1 means the effect is ON.
     def getPluginMuteState(self, track, slot): return 0 if (track, slot) in self._effects_off else 1
@@ -159,6 +186,24 @@ class FakePlugins:
     def getParamName(self, paramIndex, track, slot):
         return self._param_names.get((track, slot, paramIndex), "Param %d" % paramIndex)
 
+    # Presets: (track, slot) -> names; the first is loaded
+    def _presets(self, track, slot): return self.__dict__.setdefault("presets", {}).get((track, slot), [])
+    def getPresetCount(self, track, slot): return len(self._presets(track, slot))
+
+    def _turn(self, track, slot, by):
+        import sys
+        names = self._presets(track, slot)
+        old = list(names)
+        names[:] = names[by:] + names[:by]
+        sys.modules["general"].did(lambda: names.__setitem__(slice(None), old))
+
+    def nextPreset(self, track, slot): self._turn(track, slot, 1)
+    def prevPreset(self, track, slot): self._turn(track, slot, -1)
+
+    def getName(self, track, slot, kind):
+        assert kind == 6, "only the preset's name is simulated"
+        return (self._presets(track, slot) or [""])[0]
+
     # ---- param read / write ----
     def setParamValue(self, value, paramIndex, track, slot):
         """Locked FL 2025 signature: (value, paramIndex, track, slot)."""
@@ -179,15 +224,40 @@ class FakePlugins:
 
 
 class FakeGeneral:
+    def __init__(self):
+        self.changed, self.level, self.steps = 0, 1, 0      # undo position and list length
+        self.undo = []      # how to take back each change
+
     def getVersion(self): return 40
+    def getChangedFlag(self): return self.changed
+    def getUndoLevelHint(self): return "%d/%d" % (self.level, self.steps)
+    def getUndoHistoryPos(self): return self.steps
+    def undoUp(self):
+        self.undo[self.steps - self.level]()
+        self.level += 1
+
+    def did(self, restore):
+        """Something was changed that FL can undo."""
+        self.steps += 2 - self.level
+        self.level, self.changed = 1, 1
+        self.undo[self.steps - 1:] = [restore]
+    def getRecPPQ(self): return 96
+    def getRecPPB(self): return 384
 
     def processRECEvent(self, event, value, flags):
-        """Only the tempo, and an effect's on/off light (REC_Plug_Mute)."""
+        """The tempo, swing, an effect's on/off light (REC_Plug_Mute) and mix, and the tracks' EQ."""
         import sys
         fl_mixer = sys.modules["mixer"]
         if event == 0x40000005:
             fl_mixer.tempo = float(value)
             return value
+        low = event & 0xFFFF
+        if event == 0x40000001 or low == 0x1F01 or 0x1FD0 <= low < 0x1FE3:
+            knobs = self.__dict__.setdefault("knobs", {})
+            if flags & 1:
+                knobs[event] = value
+            start = 12800 if low == 0x1F01 else 33145 if 0x1FD8 <= low < 0x1FDB else 17500 if low >= 0x1FE0 else 0
+            return knobs.get(event, start)
         if event & 0xFFFF != 0x1F00 or event < 0x20000000:
             return 0
         track, slot = divmod((event - 0x20001F00) >> 16, 64)
@@ -203,6 +273,12 @@ class FakeTransport:
         self.position = 0.0
 
     def getSongPos(self, mode=-1): return self.position
+    def setSongPos(self, position, mode): self.position = position
+    loop_mode = 0       # 1 is song mode
+    def getLoopMode(self): return self.loop_mode
+    def setLoopMode(self): self.loop_mode ^= 1      # it toggles
+    length = 0
+    def getSongLength(self, mode): return self.length
     def isPlaying(self): return 1 if self._playing else 0
     def isRecording(self): return 1 if self._recording else 0
 
@@ -248,11 +324,42 @@ class FakeChannels:
     def setGridBit(self, index, position, value):
         (self.grid.add if value else self.grid.discard)(self._step(index, position))
 
+    # Details of steps: (pattern, channel, step, which) -> value. Steps that are off read -1.
+    def getCurrentStepParam(self, index, step, which):
+        if not self.getGridBit(index, step):
+            return -1
+        normal = {0: 60, 1: 100, 3: 120, 4: 64}.get(which, 0)
+        return self.__dict__.setdefault("details", {}).get((*self._step(index, step), which), normal)
+
+    def setStepParameterByIndex(self, index, pattern, step, which, value):
+        self.__dict__.setdefault("details", {})[pattern, index, step, which] = value
+
+    def getChannelPitch(self, index, mode):
+        return 2 if mode == 2 else self.__dict__.setdefault("pitch", {}).get(index, 0)
+
+    def setChannelPitch(self, index, value, mode):
+        assert mode == 1, "cents"
+        self.__dict__.setdefault("pitch", {})[index] = value
+
+    def midiNoteOn(self, index, note, velocity):
+        self.__dict__.setdefault("played", []).append((index, note, velocity))
+
+    selected = 0
     def selectOneChannel(self, index): self.selected = index
+    def isChannelSelected(self, index): return index == self.selected
+    def showEditor(self, index, on): pass
+
+    # Audio (4) and automation (5) clips. FL shows only one kind after adding one.
+    def getChannelType(self, index): return self._kinds().get(self._shown()[index], 0)
+    def _kinds(self): return self.__dict__.setdefault("kinds", {})
+    only = None
+    def _shown(self): return [i for i in range(len(self.names)) if self.only in (None, self._kinds().get(i, 0))]
+    window = None       # the channel whose window is open
+    def showCSForm(self, index, on): self.window = index if on else None
     def getRecEventId(self, index): return index
 
-    def channelCount(self, globalCount=False): return len(self.names)
-    def getChannelName(self, index): return self.names[index]
+    def channelCount(self, globalCount=False): return len(self.names if globalCount else self._shown())
+    def getChannelName(self, index): return self.names[self._shown()[index]]
     def setChannelName(self, index, name): self.names[index] = name
     def getChannelColor(self, index): return 0x5C656A
     def isChannelMuted(self, index): return index in self.muted
@@ -273,6 +380,21 @@ class FakePatterns:
     def getPatternColor(self, index): return self.colors.get(index, 0x485156)
     def setPatternColor(self, index, color): self.colors[index] = color
 
+    def on_clone(self, number, by): pass        # the playlist's clips follow
+
+    def clonePattern(self, index):
+        """The copy goes right after it, and later patterns move up."""
+        import sys
+        old = dict(self.names)
+        self.names = {n + (n > index): name for n, name in old.items()}
+        self.names[index + 1] = old[index] + " #2"
+        self.on_clone(index + 1, 1)
+
+        def back():
+            self.names = old
+            self.on_clone(index + 2, -1)
+        sys.modules["general"].did(back)
+
     def jumpToPattern(self, index):
         assert index >= 1, "this crashes FL"
         self.number = index
@@ -285,7 +407,15 @@ class FakeUI:
         self.picker = None      # None, or 0 for instruments and 1 for effects
         self.steals_focus = 0   # how many times another window takes the focus back
 
+    bar, track, zoom = 1, 1, 0      # the playlist's view
     def showWindow(self, window): pass
+    def horZoom(self, by): self.zoom += by
+
+    def scrollWindow(self, window, value, across):
+        if across:
+            self.bar = value
+        else:
+            self.track = max(1, value - 3)
 
     def setFocused(self, window):
         self.focused = window
@@ -300,6 +430,37 @@ class FakeUI:
     def getVisible(self, window): return self.channel is not None
     def getHintMsg(self): return self.hint
     def showPicker(self, x, category): self.picker = category
+
+
+class FakePlaylist:
+    def __init__(self): self.names, self.colors, self.muted, self.solo = {}, {}, set(), set()
+    def getTrackName(self, index): return self.names.get(index, "Track %d" % index)
+    def setTrackName(self, index, name): self.names[index] = name
+    def getTrackColor(self, index): return self.colors.get(index, 0x2D2D2D)
+    def setTrackColor(self, index, color): self.colors[index] = color
+    def isTrackMuted(self, index): return index in self.muted
+    def isTrackSolo(self, index): return index in self.solo
+    def muteTrack(self, index): self.muted ^= {index}
+    def soloTrack(self, index): self.solo ^= {index}
+
+
+class FakeArrangement:
+    def __init__(self): self.selected, self.markers = (-1, -1), {}
+
+    def getMarkerName(self, index):
+        names = [self.markers[at] for at in sorted(self.markers)]
+        return names[index] if index < len(names) else ""
+
+    def addAutoTimeMarker(self, at, name):
+        import sys
+        if at in self.markers:
+            return
+        self.markers[at] = name
+        sys.modules["general"].did(lambda: self.markers.pop(at))
+
+    def selectionSet(self, start, end): self.selected = (start, end)
+    def selectionStart(self): return self.selected[0]
+    def selectionEnd(self): return self.selected[1]
 
 
 class FakeDevice:
@@ -324,6 +485,8 @@ def install_fakes():
     sys.modules["ui"] = FakeUI()
     sys.modules["channels"] = FakeChannels()
     sys.modules["patterns"] = FakePatterns()
+    sys.modules["playlist"] = FakePlaylist()
+    sys.modules["arrangement"] = FakeArrangement()
     for name in ("Kick", "Clap"):
         sys.modules["channels"].names.append(name)
         sys.modules["plugins"]._channel_plugins.append("")
@@ -331,5 +494,6 @@ def install_fakes():
 
 def uninstall_fakes():
     import sys
-    for name in ("mixer", "plugins", "general", "transport", "ui", "device", "channels", "patterns"):
+    for name in ("mixer", "plugins", "general", "transport", "ui", "device", "channels", "patterns",
+                 "playlist", "arrangement"):
         sys.modules.pop(name, None)

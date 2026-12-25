@@ -40,6 +40,8 @@ import ui          # type: ignore
 import general     # type: ignore
 import transport   # type: ignore
 import device      # type: ignore
+import playlist    # type: ignore
+import arrangement # type: ignore
 
 import sys
 
@@ -55,7 +57,7 @@ except ImportError:         # FL 21: replaced by the small versions below
     json = None
 
 # Bump when an op changes, so the app can spot an outdated installed copy.
-SCRIPT_VERSION = 8
+SCRIPT_VERSION = 10
 
 # FL scripts run as exec()'d strings, so __file__ is undefined.
 BRIDGE_DIR = "" if _os is None else (
@@ -375,7 +377,7 @@ def _answer(req, req_id):
         resp = _dispatch(req)
     except Exception as exc:  # noqa: BLE001
         print("[FLTune] dispatch failed: %s" % exc)
-        resp = {"status": "error", "message": "internal error: %s" % exc}
+        resp = {"status": "error", "message": "internal error in %s: %s: %s" % (req.get("op") if isinstance(req, dict) else None, type(exc).__name__, exc)}
     resp["id"] = req_id
 
     try:
@@ -542,6 +544,40 @@ def _dispatch(req):
         return _open_piano_menu(req)
     if op == "get_hint":
         return _get_hint(req)
+    if op == "focus_plugin":
+        return _focus_plugin(req)
+    if op == "show_window":
+        return _show_window(req)
+    if op == "open_menu":
+        return _open_menu(req)
+    if op == "select_channel":
+        return _select_channel(req)
+    if op == "close_editor":
+        return _close_editor(req)
+    if op == "get_song_state":
+        return _get_song_state(req)
+    if op == "get_playlist_tracks":
+        return _get_playlist_tracks(req)
+    if op == "scroll_playlist":
+        return _scroll_playlist(req)
+    if op == "select_time":
+        return _select_time(req)
+    if op == "control":
+        return _control(req)
+    if op == "step_details":
+        return _step_details(req)
+    if op == "get_markers":
+        return _get_markers(req)
+    if op == "add_marker":
+        return _add_marker(req)
+    if op == "clone_pattern":
+        return _clone_pattern(req)
+    if op == "preset":
+        return _preset(req)
+    if op == "play_note":
+        return _play_note(req)
+    if op == "undo_step":
+        return _undo_step(req)
     return {"status": "error", "message": "unknown op: %r" % op}
 
 
@@ -551,7 +587,7 @@ def _get_info(req):
     except Exception:  # noqa: BLE001
         api = None
     return {"status": "ok", "script_version": SCRIPT_VERSION, "api_version": api,
-            "send_levels": hasattr(mixer, "setRouteToLevel")}
+            "send_levels": True}
 
 
 # FL's pan runs -1.0 (left) .. 1.0 (right). The bridge protocol uses
@@ -1069,10 +1105,32 @@ def _read_db(volume, index):
     return round(db, 2) if db is not None and -200 < db < 200 else None
 
 
+# FL Studio 21 has no send level functions, but the mixer's own knob can be
+# read and turned by its event number. Its range is 0..16000 (midi.py's names).
+_SEND_EVENTS = 536878912    # midi.REC_Mixer_Send_First
+_GET_VALUE, _SET_VALUE, _SEND_MAX = 2, 1 | 16, 16000
+
+
+def _send_event(src, dst):
+    return mixer.getTrackPluginId(src, 0) + _SEND_EVENTS + dst
+
+
 def _send_level(src, dst):
-    """Level of an existing route, or None (no route, or FL API < 36)."""
+    """Level of an existing route, or None if there is no route."""
     getter = getattr(mixer, "getRouteToLevel", None)
-    return None if getter is None else _read(getter, src, dst)
+    if getter is not None:
+        return _read(getter, src, dst)
+    if not _read(mixer.getRouteSendActive, src, dst):
+        return None
+    value = _read(general.processRECEvent, _send_event(src, dst), 0, _GET_VALUE)
+    return None if value is None else value / _SEND_MAX
+
+
+def _turn_send(src, dst, value):
+    if hasattr(mixer, "setRouteToLevel"):
+        mixer.setRouteToLevel(src, dst, value)
+    else:
+        general.processRECEvent(_send_event(src, dst), int(round(value * _SEND_MAX)), _SET_VALUE)
 
 
 def _route_entry(src, dst):
@@ -1212,14 +1270,11 @@ def _set_route_send_level(req):
     if not _read(mixer.getRouteSendActive, src, dst):
         return {"status": "error",
                 "message": "track %d is not routed to track %d" % (src, dst)}
-    if not hasattr(mixer, "setRouteToLevel"):
-        return {"status": "error",
-                "message": "this FL Studio version can't change send levels from a script"}
     before = _send_level(src, dst)
     try:
-        mixer.setRouteToLevel(src, dst, value)
+        _turn_send(src, dst, value)
     except Exception as exc:  # noqa: BLE001
-        return {"status": "error", "message": "setRouteToLevel failed: %s" % exc}
+        return {"status": "error", "message": "could not set the send level: %s" % exc}
     return {"status": "ok", "before": before, "after": _send_level(src, dst)}
 
 
@@ -1299,7 +1354,8 @@ def _get_channels(req):
         count = channels.channelCount()
     except Exception as exc:  # noqa: BLE001
         return {"status": "error", "message": "channelCount failed: %s" % exc}
-    return {"status": "ok", "channels": [
+    return {"status": "ok", "count": channels.channelCount(1),
+            "kinds": [channels.getChannelType(i) for i in range(count)], "channels": [
         [_name(channels.getChannelName, i), _name(plugins.getPluginName, i)] for i in range(count)]}
 
 
@@ -1577,14 +1633,15 @@ def _select_pattern(req):
 
 
 def _set_look(req):
-    """Name and colour a mixer track, channel or pattern. Colours are 0xRRGGBB."""
+    """Name and colour a mixer track, channel, pattern or playlist track. Colours are 0xRRGGBB."""
     kinds = {
         "track": (mixer, "Track", 0, mixer.trackCount() - 1),
         "channel": (channels, "Channel", 0, channels.channelCount() - 1),
         "pattern": (patterns, "Pattern", 1, _MAX_PATTERN),
+        "playlist_track": (playlist, "Track", 1, _PLAYLIST_TRACKS),
     }
     if req.get("kind") not in kinds:
-        return {"status": "error", "message": "kind must be track, channel or pattern"}
+        return {"status": "error", "message": "kind must be track, channel, pattern or playlist_track"}
     module, word, low, high = kinds[req["kind"]]
     index, name, color = req.get("index"), req.get("name"), req.get("color")
     if not isinstance(index, int) or not low <= index <= high:
@@ -1643,6 +1700,397 @@ def _open_piano_menu(req):
 def _get_hint(req):
     """The text in FL's hint bar."""
     return {"status": "ok", "hint": _name(ui.getHintMsg)}
+
+
+# --- Menus and the playlist (see app/fl_menus.py and app/playlist.py) ------
+
+_IN_TICKS = 2                       # midi.SONGLENGTH_ABSTICKS
+_CHANNEL_RACK, _PLAYLIST = 1, 2     # midi.widChannelRack, midi.widPlaylist
+_PLAYLIST_TRACKS = 500
+
+
+def _focus_plugin(req):
+    """Open an effect's window and bring it to the front inside FL."""
+    track, slot, expect = req.get("track"), req.get("slot"), req.get("expect_plugin")
+    if not isinstance(track, int) or not isinstance(slot, int) or not 0 <= slot < _EFFECT_SLOTS:
+        return {"status": "error", "message": "bad track or slot"}
+    found = _name(plugins.getPluginName, track, slot, 0)
+    if not found or found != expect:
+        return {"status": "error", "message": "track %d slot %d holds %s, not %s"
+                                              % (track, slot + 1, found or "nothing", expect)}
+    try:
+        mixer.focusEditor(track, slot)
+    except Exception as exc:  # noqa: BLE001
+        return {"status": "error", "message": "could not open the plugin's window: %s" % exc}
+    return {"status": "ok"}
+
+
+def _show_window(req):
+    window = {"channel_rack": _CHANNEL_RACK, "playlist": _PLAYLIST}.get(req.get("window"))
+    if window is None:
+        return {"status": "error", "message": "unknown window: %r" % req.get("window")}
+    try:
+        ui.showWindow(window)
+        ui.setFocused(window)
+    except Exception as exc:  # noqa: BLE001
+        return {"status": "error", "message": "could not show that window: %s" % exc}
+    return {"status": "ok"}
+
+
+def _open_menu(req):
+    """Open the menu of the playlist, or of the effect `track`, `slot`, if it has the focus."""
+    try:
+        if req.get("window") == "playlist":
+            ready = bool(ui.getFocused(_PLAYLIST))
+        else:
+            at = mixer.getActiveEffectIndex()
+            ready = at is not None and list(at) == [req.get("track"), req.get("slot")]
+        if not ready:
+            return {"status": "error", "message": "that window couldn't be brought to the front"}
+        transport.globalTransport(_FPT_MENU, 1)
+        return {"status": "ok"}
+    except Exception as exc:  # noqa: BLE001
+        return {"status": "error", "message": "could not open the menu: %s" % exc}
+
+
+def _selected_channels():
+    return [i for i in range(channels.channelCount()) if channels.isChannelSelected(i)]
+
+
+def _select_channel(req):
+    """Select one channel and show it in the rack. Without `channel`: say which are selected."""
+    try:
+        if req.get("channel") is not None:
+            index, problem = _same_channel(req)
+            if problem:
+                return problem
+            channels.selectOneChannel(index)
+        return {"status": "ok", "selected": _selected_channels()}
+    except Exception as exc:  # noqa: BLE001
+        return {"status": "error", "message": "could not select the channel: %s" % exc}
+
+
+def _close_editor(req):
+    index, problem = _same_channel(req)
+    if problem:
+        return problem
+    try:
+        if req.get("open"):
+            channels.showCSForm(index, 1)
+        else:
+            channels.showEditor(index, 0)
+            channels.showCSForm(index, 0)
+    except Exception as exc:  # noqa: BLE001
+        return {"status": "error", "message": "could not open or close the channel's window: %s" % exc}
+    return {"status": "ok"}
+
+
+def _undo_state():
+    """Where FL's undo list stands: "steps taken back/length@position". The
+    position still moves when the list is full and its length no longer does."""
+    return "%s@%d" % (general.getUndoLevelHint(), general.getUndoHistoryPos())
+
+
+def _get_song_state(req):
+    """What the app needs to know whether the saved project still matches."""
+    try:
+        return {"status": "ok", "changed": bool(general.getChangedFlag()),
+                "undo": _undo_state(), "ppq": general.getRecPPQ(),
+                "ticks_per_bar": general.getRecPPB(),
+                "length": transport.getSongLength(_IN_TICKS)}
+    except Exception as exc:  # noqa: BLE001
+        return {"status": "error", "message": "could not read the project's state: %s" % exc}
+
+
+def _get_playlist_tracks(req):
+    """The playlist tracks' names, from track 1."""
+    count = req.get("count")
+    if not isinstance(count, int) or not 1 <= count <= _PLAYLIST_TRACKS:
+        return {"status": "error", "message": "count must be 1..%d" % _PLAYLIST_TRACKS}
+    return {"status": "ok", "names": [_name(playlist.getTrackName, i) for i in range(1, count + 1)]}
+
+
+def _scroll_playlist(req):
+    """Bring a bar to the left edge and a track into view, or zoom one step."""
+    try:
+        if not ui.getFocused(_PLAYLIST):
+            return {"status": "error", "message": "the playlist couldn't be brought to the front"}
+        for what, across in (("track", 0), ("bar", 1)):
+            value = req.get(what)
+            if isinstance(value, int) and value >= 1:
+                ui.scrollWindow(_PLAYLIST, value, across)
+        if req.get("zoom") in (-1, 1):
+            ui.horZoom(req["zoom"])
+    except Exception as exc:  # noqa: BLE001
+        return {"status": "error", "message": "could not scroll the playlist: %s" % exc}
+    return {"status": "ok"}
+
+
+def _select_time(req):
+    """Select a stretch of the playlist. FL Studio 21 can only say what is selected."""
+    start, end = req.get("start"), req.get("end")
+    done = False
+    try:
+        if isinstance(start, int) and isinstance(end, int) and (0 <= start < end or start == end == -1):
+            if hasattr(arrangement, "selectionSet"):
+                arrangement.selectionSet(start, end)
+                done = True
+        return {"status": "ok", "done": done,
+                "selected": [arrangement.selectionStart(), arrangement.selectionEnd()]}
+    except Exception as exc:  # noqa: BLE001
+        return {"status": "error", "message": "could not select that time: %s" % exc}
+
+
+def _undo_step(req):
+    """Take back FL's last change, if nothing else was changed since `expect`.
+    FL 2026 only does it after this returns, so the app looks when it is done."""
+    try:
+        if _undo_state() != req.get("expect"):
+            return {"status": "error", "message": "the project was changed since"}
+        general.undoUp()
+        return {"status": "ok"}
+    except Exception as exc:  # noqa: BLE001
+        return {"status": "error", "message": "could not undo: %s" % exc}
+
+
+# --- Single settings ------------------------------------------------------
+
+# Knobs without a function of their own in FL Studio 21, by event number, with
+# their range. The numbers differ between versions, so ask FL's own midi.py.
+try:
+    from midi import (      # type: ignore
+        REC_MainShuffle as _SWING, REC_Mixer_EQ_Freq as _EQ_FREQ, REC_Mixer_EQ_Gain as _EQ_GAIN,
+        REC_Mixer_EQ_Q as _EQ_WIDTH, REC_Plug_MixLevel as _SLOT_MIX,
+    )
+except ImportError:         # FL Studio 21's
+    _SWING, _EQ_GAIN, _EQ_FREQ, _EQ_WIDTH = 0x40000001, 0x20001FD0, 0x20001FD8, 0x20001FE0
+    _SLOT_MIX = 0x20001F01
+_KNOBS = {
+    "eq_gain": (_EQ_GAIN, -1800, 1800),         # hundredths of a dB
+    "eq_freq": (_EQ_FREQ, 0, 65536),
+    "eq_width": (_EQ_WIDTH, 0, 65536),
+    "slot_mix": (_SLOT_MIX, 0, 12800),
+    "swing": (_SWING, 0, 128),
+}
+_EQ_BANDS = 3
+
+
+def _toggle(get, flip):
+    """A setter for something FL can only flip."""
+    def put(index, value):
+        if bool(get(index)) != bool(value):
+            flip(index)
+    return put
+
+
+def _switches():
+    """Settings with functions: read, write, lowest, highest, first and last index."""
+    tracks, rack = (0, mixer.trackCount() - 1), (0, channels.channelCount() - 1)
+    return {
+        "stereo": (mixer.getTrackStereoSep, mixer.setTrackStereoSep, -1, 1, tracks),
+        "swap": (mixer.isTrackSwapChannels, mixer.swapTrackChannels, 0, 1, tracks),
+        "invert": (mixer.isTrackRevPolarity, mixer.revTrackPolarity, 0, 1, tracks),
+        "effects": (mixer.isTrackSlotsEnabled, mixer.enableTrackSlots, 0, 1, tracks),
+        "pitch": (lambda i: channels.getChannelPitch(i, 1), lambda i, v: channels.setChannelPitch(i, v, 1),
+                  -4800, 4800, rack),
+        "pitch_range": (lambda i: channels.getChannelPitch(i, 2), None, 0, 0, rack),
+        "playlist_mute": (playlist.isTrackMuted, _toggle(playlist.isTrackMuted, playlist.muteTrack),
+                          0, 1, (1, _PLAYLIST_TRACKS)),
+        "playlist_solo": (playlist.isTrackSolo, _toggle(playlist.isTrackSolo, playlist.soloTrack),
+                          0, 1, (1, _PLAYLIST_TRACKS)),
+        "song_mode": (lambda _: transport.getLoopMode(),
+                      _toggle(lambda _: transport.getLoopMode(), lambda _: transport.setLoopMode()), 0, 1, (0, 0)),
+        "position": (lambda _: transport.getSongPos(_IN_TICKS),
+                     lambda _, v: transport.setSongPos(int(v), _IN_TICKS), 0, 1 << 30, (0, 0)),
+    }
+
+
+def _hz(text):
+    """"1457Hz" or "1.4kHz" as a number."""
+    text = text.strip().lower()
+    scale = 1000.0 if text.endswith("khz") else 1.0
+    return float(text.rstrip("khz ").replace(",", ".")) * scale
+
+
+def _value_for_hz(event, wanted):
+    """The knob position whose display is nearest to this frequency."""
+    low, high = 0, 65536
+    while high - low > 1:
+        middle = (low + high) // 2
+        if _hz(mixer.getEventIDValueString(event, middle)) < wanted:
+            low = middle
+        else:
+            high = middle
+    return min((low, high), key=lambda v: abs(_hz(mixer.getEventIDValueString(event, v)) - wanted))
+
+
+def _control(req):
+    """Read one setting, and change it if there is a `value` (or `hz`)."""
+    what, index, part = req.get("what"), req.get("index", 0), req.get("part", 0)
+    value, hz = req.get("value"), req.get("hz")
+    for number in (value, hz):
+        if number is not None and (isinstance(number, bool) or not isinstance(number, (int, float))):
+            return {"status": "error", "message": "value must be a number"}
+    if not isinstance(index, int) or not isinstance(part, int):
+        return {"status": "error", "message": "bad index"}
+    try:
+        if what in _KNOBS:
+            event, low, high = _KNOBS[what]
+            if what != "swing":
+                if not 0 <= index < mixer.trackCount() or not 0 <= part < (
+                        _EFFECT_SLOTS if what == "slot_mix" else _EQ_BANDS):
+                    return {"status": "error", "message": "there is no such %s" % what}
+                expect = req.get("expect_plugin")
+                if what == "slot_mix":
+                    found = _name(plugins.getPluginName, index, part)
+                    if expect != found:
+                        return {"status": "error", "message": "expected %r there, found %r" % (expect, found)}
+                    event += mixer.getTrackPluginId(index, part)
+                else:
+                    event += mixer.getTrackPluginId(index, 0) + part
+
+            def get():
+                return general.processRECEvent(event, 0, _GET_VALUE)
+
+            def show():
+                return mixer.getEventIDValueString(event, get())
+            if hz is not None:
+                value = _value_for_hz(event, hz)
+
+            def put(v):
+                general.processRECEvent(event, int(round(v)), _REC_SET)
+        else:
+            table = _switches()
+            if what not in table:
+                return {"status": "error", "message": "unknown setting: %r" % what}
+            read, write, low, high, (first, last) = table[what]
+            if not first <= index <= last:
+                return {"status": "error", "message": "there is no such %s: %d" % (what, index)}
+            whole = what != "stereo"
+
+            def get():
+                return read(index)
+
+            def show():
+                return ""
+
+            def put(v):
+                write(index, int(round(v)) if whole else float(v))
+        before = get()
+        if value is not None:
+            if not low <= value <= high:
+                return {"status": "error", "message": "%s must be %s..%s" % (what, low, high)}
+            put(value)
+        return {"status": "ok", "before": float(before), "after": float(get()), "shown": show()}
+    except Exception as exc:  # noqa: BLE001
+        return {"status": "error", "message": "could not use %s: %s" % (what, exc)}
+
+
+_STEP_DETAILS = {"pitch": 0, "velocity": 1, "release": 2, "fine_pitch": 3, "pan": 4,
+                 "mod_x": 5, "mod_y": 6, "shift": 7}
+
+
+def _step_details(req):
+    """One value for each of a channel's steps that is on, null for the others."""
+    index, problem = _same_channel(req)
+    if problem:
+        return problem
+    param, count, values = _STEP_DETAILS.get(req.get("detail")), req.get("count"), req.get("values")
+    if param is None or not isinstance(count, int) or not 1 <= count <= _MAX_STEPS:
+        return {"status": "error", "message": "bad detail or count"}
+    if values is not None and (not isinstance(values, list) or len(values) > count or any(
+            v is not None and (not isinstance(v, int) or not 0 <= v <= 255) for v in values)):
+        return {"status": "error", "message": "values must be 0..255 or null"}
+    try:
+        number, problem = _pattern(req)
+        if problem:
+            return problem
+
+        def look():
+            found = [channels.getCurrentStepParam(index, i, param) if channels.getGridBit(index, i) else None
+                     for i in range(count)]
+            return [None if v is None or v < 0 else int(v) for v in found]
+        before = look()
+        for i, v in enumerate(values or ()):
+            if v is not None and before[i] is not None and v != before[i]:
+                channels.setStepParameterByIndex(index, number, i, param, v)
+        return {"status": "ok", "pattern": number, "before": before, "after": look()}
+    except Exception as exc:  # noqa: BLE001
+        return {"status": "error", "message": "could not use the steps' %s: %s" % (req.get("detail"), exc)}
+
+
+_MAX_MARKERS = 200
+
+
+def _get_markers(req):
+    """The playlist's time markers, as names."""
+    names = []
+    try:
+        while len(names) < _MAX_MARKERS:
+            name = arrangement.getMarkerName(len(names))
+            if not name:
+                break
+            names.append(name)
+        return {"status": "ok", "names": names}
+    except Exception as exc:  # noqa: BLE001
+        return {"status": "error", "message": "could not read the markers: %s" % exc}
+
+
+def _add_marker(req):
+    at, name = req.get("at"), req.get("name")
+    if not isinstance(at, int) or at < 0 or not isinstance(name, str) or not name:
+        return {"status": "error", "message": "bad marker"}
+    try:
+        arrangement.addAutoTimeMarker(at, name)
+        return {"status": "ok"}
+    except Exception as exc:  # noqa: BLE001
+        return {"status": "error", "message": "could not add the marker: %s" % exc}
+
+
+def _clone_pattern(req):
+    """Copy a pattern. FL puts the copy right after it, so later ones move up a number."""
+    number = req.get("pattern")
+    if not isinstance(number, int) or not 1 <= number < _MAX_PATTERN or patterns.isPatternDefault(number):
+        return {"status": "error", "message": "there is no such pattern"}
+    try:
+        patterns.clonePattern(number)
+        return {"status": "ok"}
+    except Exception as exc:  # noqa: BLE001
+        return {"status": "error", "message": "could not clone the pattern: %s" % exc}
+
+
+_PRESET_NAME = 6        # midi.FPN_Preset
+
+
+def _preset(req):
+    """A plugin's preset, and how many it has. `step` 1 or -1 goes to another first."""
+    track, slot, step = req.get("track"), req.get("slot"), req.get("step")
+    if not isinstance(track, int) or not isinstance(slot, int) or step not in (None, 1, -1):
+        return {"status": "error", "message": "bad track, slot or step"}
+    try:
+        found = _name(plugins.getPluginName, track, slot)
+        if not found or req.get("expect_plugin") != found:
+            return {"status": "error", "message": "expected %r there, found %r" % (req.get("expect_plugin"), found)}
+        if step:
+            (plugins.nextPreset if step == 1 else plugins.prevPreset)(track, slot)
+        return {"status": "ok", "count": plugins.getPresetCount(track, slot),
+                "name": plugins.getName(track, slot, _PRESET_NAME)}
+    except Exception as exc:  # noqa: BLE001
+        return {"status": "error", "message": "could not use the presets: %s" % exc}
+
+
+def _play_note(req):
+    index, problem = _same_channel(req)
+    if problem:
+        return problem
+    note, velocity = req.get("note"), req.get("velocity")
+    if not all(isinstance(v, int) and 0 <= v <= 127 for v in (note, velocity)):
+        return {"status": "error", "message": "note and velocity must be 0..127"}
+    try:
+        channels.midiNoteOn(index, note, velocity)      # velocity 0 lets go
+        return {"status": "ok"}
+    except Exception as exc:  # noqa: BLE001
+        return {"status": "error", "message": "could not play the note: %s" % exc}
 
 
 # --- Levels ---------------------------------------------------------------

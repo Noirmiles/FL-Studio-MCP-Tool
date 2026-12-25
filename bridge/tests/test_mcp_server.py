@@ -25,6 +25,11 @@ TOOLS = {
     "undo_last", "search_mix_notes", "find_plugins", "engineer_gear", "add_effect",
     "add_instrument", "set_effect_enabled", "get_channels", "set_channel", "get_steps",
     "set_steps", "get_notes", "write_notes", "edit_notes", "watch_levels", "get_patterns", "select_pattern", "set_tempo", "rename",
+    "sidechain", "remove_effect", "remove_channel", "clone_channel", "get_playlist", "edit_playlist", "insert_bars",
+    "get_error_report", "set_track_eq", "set_effect_mix", "choose_preset", "set_swing", "clone_pattern",
+    "set_step_details", "play_note", "edit_clips", "remove_bars", "loop_bars", "get_markers", "add_marker",
+    "set_playlist_track", "find_samples", "add_sample", "place_audio", "automate", "get_automation", "edit_automation",
+    "export_song", "export_status",
 }
 
 
@@ -423,14 +428,21 @@ def test_live_check_passes_and_restores_everything(call):
     assert call("get_track", track=1) == before
 
 
-def test_older_fl_without_send_levels(call, monkeypatch):
-    cls = type(mixer())
+def test_fl_21_sets_send_levels_through_the_mixers_own_knob(call, monkeypatch):
+    cls, general = type(mixer()), sys.modules["general"]
     monkeypatch.delattr(cls, "setRouteToLevel")
     monkeypatch.delattr(cls, "getRouteToLevel")
-    assert call("fl_status")["can_set_send_levels"] is False
-    assert "Nothing was changed" in call.error("set_send", from_track=1, to_track=4, level=0.3)
-    assert (1, 4) not in mixer()._routes
-    assert {"to_track": 4, "level": None} in call("set_send", from_track=1, to_track=4)["sends"]
+    knob = (1 << 22) + 536878912 + 4        # track 1, slot 0, send to track 4
+    levels = {knob: 12800}
+
+    def event(number, value, flags):
+        if flags & 1:
+            levels[number] = value
+        return levels.get(number, 0)
+    monkeypatch.setattr(general, "processRECEvent", event)
+    assert call("fl_status")["can_set_send_levels"] is True
+    assert {"to_track": 4, "level": 0.3} in call("set_send", from_track=1, to_track=4, level=0.3)["sends"]
+    assert levels == {knob: 4800}
     call("undo_last")
     assert (1, 4) not in mixer()._routes
 

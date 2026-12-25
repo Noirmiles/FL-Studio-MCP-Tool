@@ -29,6 +29,10 @@ MCP é a forma padrão de os aplicativos de IA usarem outros programas. Este ser
 - Altera esses valores e os lê de novo para confirmar
 - Mede loudness, equilíbrio de frequências, transientes e largura estéreo
 - Escreve melodias e acordes no piano roll e programa baterias
+- Configura sidechain com o Fruity Limiter
+- Lê a playlist, coloca e remove clipes e abre espaço para uma intro
+- Apara, divide, move e repete clipes, inclusive de áudio
+- Exclui efeitos e canais, ou clona canais
 - Desfaz as próprias mudanças
 - Pesquisa nas notas de mixagem incluídas (em inglês)
 
@@ -65,9 +69,8 @@ Depois pergunte: *"O FL Studio está conectado?"*
 
 ## Limites
 
-- Não grava, não organiza a playlist e não remove plugins.
+- Não grava e não separa uma música pronta em stems.
 - Hz, dB, ms e % funcionam nos plugins que mostram um número.
-- No FL Studio 21, os envios podem ser ligados e desligados, mas o nível não pode ser ajustado.
 - Só foi testado com o Claude Code. O ChatGPT no navegador ainda não consegue se conectar. O ChatGPT para desktop e outros aplicativos devem funcionar, mas ainda não foram testados.
 - A análise grava tudo o que toca na saída padrão do Windows por 4 a 16 segundos, mede no seu PC e apaga a gravação.
 

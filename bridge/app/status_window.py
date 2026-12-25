@@ -17,7 +17,7 @@ from pathlib import Path
 from tkinter import messagebox, ttk
 from typing import Callable, Optional
 
-from app import status
+from app import error_log, status
 from app.plugin_library import EFFECT, INSTRUMENT, PluginLibrary
 from app.status import BAD, OK, Check, Checker
 
@@ -78,6 +78,7 @@ class Watcher:
             try:
                 self.results.put(self._checker.run())
             except Exception as exc:  # noqa: BLE001 - keep checking
+                error_log.failed("status checks", {}, exc, expected=False)
                 self.results.put(exc)
             self._wake.wait(CHECK_EVERY_S)
         self._checker.close()
@@ -148,6 +149,8 @@ class StatusWindow:
         tk.Label(foot, text=f"Checks every {CHECK_EVERY_S} seconds", bg=c["bg"], fg=c["soft"],
                  font=(FONT, 9)).pack(side="left")
         self.make_button(foot, "Setup guide", lambda: webbrowser.open(GUIDE)).pack(side="right")
+        self.report_button = self.make_button(foot, "Copy error report", self.copy_report)
+        self.report_button.pack(side="right", padx=(0, px(8)))
         root.protocol("WM_DELETE_WINDOW", self.close)
 
     def px(self, n: int) -> int:
@@ -179,6 +182,7 @@ class StatusWindow:
 
     def show(self, checks: list[Check], headline: str) -> None:
         self.summary.configure(text=headline)
+        self._checks = checks
         for row, check in zip(self.rows, checks):
             row.show(check)
 
@@ -200,6 +204,14 @@ class StatusWindow:
         except OSError as exc:
             messagebox.showerror("FL Tune Support", str(exc), parent=self.root)
         self.watcher.check_now()
+
+    def copy_report(self) -> None:
+        """Put versions, the lights and the latest errors on the clipboard."""
+        lights = [(c.title, f"{c.state}, {c.detail}") for c in self._checks]
+        self.root.clipboard_clear()
+        self.root.clipboard_append(error_log.report(self._checker.client.bridge_dir, lights))
+        self.report_button.configure(text="Copied")
+        self.root.after(2000, lambda: self.report_button.configure(text="Copy error report"))
 
     def close(self) -> None:
         self.root.withdraw()
@@ -269,8 +281,10 @@ def main() -> None:
         ctypes.windll.shcore.SetProcessDpiAwareness(1)      # sharp text on scaled screens
     except (AttributeError, OSError):
         pass
+    checker = Checker()
+    error_log.start(checker.client.bridge_dir)
     root = tk.Tk()
-    StatusWindow(root, Checker()).start()
+    StatusWindow(root, checker).start()
     root.mainloop()
 
 

@@ -15,8 +15,10 @@ MAX_ENTRIES writes in memory and is deliberately not saved to disk: values
 recorded against one project must not be replayed into another after a
 restart.
 
-An added plugin can't be removed by a script, so undoing one switches the
-effect off or mutes the instrument's channel, and says so.
+Undoing an added plugin switches the effect off or mutes the instrument's
+channel, and says so: the user may have worked on it since. Changes made in
+FL's menus and playlist are taken back with FL's own undo, but only while they
+are still the last thing on its list.
 
 Not undoable: transport, step_param, and any write whose `before` FL
 couldn't report (an older control surface script).
@@ -58,8 +60,9 @@ from app.curves import (
     CurveSet, Physical, canonical_unit, default_curves, parse_display,
 )
 from app.fl_client import (
-    FLClient, FLClientError, ParamBatch, ParamWriteResult, WriteEcho, Look, Steps,
+    FLClient, FLClientError, ParamBatch, ParamWriteResult, WriteEcho, Look, Setting, Steps, undo_steps,
 )
+from app.fl_menus import MenuError
 from app.piano_roll import Note, PianoRoll, PianoRollError, Score
 from app.seek import seek
 
@@ -83,11 +86,11 @@ _RESTORE_TOLERANCE = 0.005
 
 INSTRUMENT_SLOT = -1    # FL's slot number for the instrument on a channel
 
-# FL can't remove a plugin from a script, so undo leaves something to delete.
+# Undo leaves the plugin there, silent.
 _LEFT_BEHIND = {
-    "add_effect": "The effect was switched off, not removed. Delete it in the mixer if you don't want it.",
-    "add_instrument": "The instrument's channel was muted, not removed. Delete it in the channel rack "
-                      "if you don't want it.",
+    "add_effect": "The effect was switched off, not removed. Use remove_effect to delete it.",
+    "add_instrument": "The instrument's channel was muted, not removed. Use remove_channel "
+                      "to delete it.",
 }
 
 # Two values closer than this are "no change" and not worth an undo step.
@@ -204,6 +207,8 @@ class SafetyLayer:
         self._client = client
         self._piano_roll = roll
         self._log = log if log is not None else ChangeLog()
+        self._fl_undo: Optional[str] = None     # where FL's undo list stood after our last change
+        self._others = 0                        # how often someone else changed something in between
         self._curves = curves if curves is not None else default_curves()
         self._settle_s = settle_s
         # Cleared when FL answers "unknown op" to set_params: the installed
@@ -542,6 +547,22 @@ class SafetyLayer:
                              label=f"name or color of {kind} {before.name}")
         return before, after
 
+    def control(self, what: str, label: str, index: int = 0, part: int = 0, value: Optional[float] = None,
+                hz: Optional[float] = None, plugin: Optional[str] = None) -> Setting:
+        done = self._client.control(what, index, part, value, hz, plugin)
+        if _changed(done.before, done.after if value is None else value):
+            self._log.append({"op": "control", "what": what, "index": index, "part": part,
+                              "plugin_name": plugin, "before": done.before}, label=label)
+        return done
+
+    def step_details(self, channel: int, detail: str, values: list[Optional[int]], name: str) -> tuple[int, list, list]:
+        pattern, before, after = self._client.step_details(channel, detail, len(values), name, values)
+        if before != after:
+            self._log.append({"op": "step_details", "channel": channel, "channel_name": name, "detail": detail,
+                              "pattern": pattern, "before": before},
+                             label=f"{detail} of {name.strip()}'s steps in pattern {pattern}")
+        return pattern, before, after
+
     @property
     def _roll(self) -> PianoRoll:
         if self._piano_roll is None:
@@ -582,6 +603,35 @@ class SafetyLayer:
         self._log.append({"op": "add_instrument", "channel": channel, "channel_name": channel_name},
                          label=f"added {channel_name.strip()} (channel {channel + 1})")
 
+    def record_fl_steps(self, label: str, before: str, after: str,
+                        undone: Optional[Callable[[], None]] = None) -> bool:
+        """A change that FL's own undo list can take back, by where that stood
+        before and after. False if nothing was added to it. `undone` is called
+        when it was taken back."""
+        steps = undo_steps(before, after)
+        if steps:
+            self._log.append({"op": "fl_steps", "before": before, "others": self._others,
+                              "undone": undone}, label=label)
+        return bool(steps)
+
+    def record_action(self, label: str, back: Callable[[], object]) -> None:
+        """A change that calling `back` reverts."""
+        self._log.append({"op": "action", "back": back}, label=label)
+
+    def before_change(self) -> None:
+        """Notice whether the user changed anything since our last change."""
+        if self._fl_undo is None or self._where() != self._fl_undo:
+            self._others += 1
+
+    def after_change(self) -> None:
+        self._fl_undo = self._where()
+
+    def _where(self) -> Optional[str]:
+        try:
+            return self._client.get_song_state().undo
+        except FLClientError:
+            return None
+
     # --- undo ------------------------------------------------------------
 
     def undo_last(self) -> UndoResult:
@@ -596,7 +646,7 @@ class SafetyLayer:
         for entry in entries:
             try:
                 n, issues = self._restore(entry)
-            except (FLClientError, PianoRollError, ValueError) as exc:
+            except (FLClientError, MenuError, PianoRollError, ValueError) as exc:
                 problems.append(f"{entry['label']}: {exc}")
                 continue
             restored += n
@@ -631,11 +681,24 @@ class SafetyLayer:
                         f"param [{index}] reads {r.value:.3f} after restoring {before:.3f}"
                     )
             return len(writes) - len(issues), issues
+        if op == "fl_steps":
+            # FL's list also has our later mixer changes, and their undoing. Going
+            # back past those is fine; going back past the user's work is not.
+            if entry["others"] != self._others:
+                raise ValueError("the project was changed since. Use Edit > Undo in FL Studio instead")
+            now = self._client.get_song_state().undo
+            self._client.undo_steps(undo_steps(entry["before"], now), now)
+            if entry["undone"] is not None:
+                entry["undone"]()
+            return 1, []
         if op == "add_effect":
             self._client.set_effect_enabled(entry["track"], entry["slot"], False, entry["plugin_name"])
             return 1, []
         if op == "add_instrument":
             self._client.mute_channel(entry["channel"], True, entry["channel_name"])
+            return 1, []
+        if op == "action":
+            entry["back"]()
             return 1, []
         if op == "write_notes":
             self._restore_notes(entry)
@@ -643,6 +706,12 @@ class SafetyLayer:
         before = entry["before"]
         if op == "set_steps":
             self._client.set_steps(entry["channel"], before, entry["channel_name"], entry["pattern"])
+        elif op == "control":
+            self._client.control(entry["what"], entry["index"], entry["part"], before,
+                                 expect_plugin=entry["plugin_name"])
+        elif op == "step_details":
+            self._client.step_details(entry["channel"], entry["detail"], len(before), entry["channel_name"],
+                                      before, entry["pattern"])
         elif op == "set_channel":
             self._client.set_channel(entry["channel"], entry["what"], before, entry["channel_name"])
         elif op == "set_tempo":

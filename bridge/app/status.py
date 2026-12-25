@@ -248,6 +248,28 @@ def process_path(pid: int) -> Optional[str]:
         lib.CloseHandle(handle)
 
 
+class _UnicodeString(ctypes.Structure):
+    _fields_ = [("Length", wintypes.USHORT), ("MaximumLength", wintypes.USHORT), ("Buffer", ctypes.c_void_p)]
+
+
+def process_command_line(pid: int) -> str:
+    """What a program was started with, or "" if Windows won't say."""
+    lib = _kernel32()
+    handle = lib.OpenProcess(0x1000, False, pid)        # PROCESS_QUERY_LIMITED_INFORMATION
+    if not handle:
+        return ""
+    try:
+        query = ctypes.WinDLL("ntdll").NtQueryInformationProcess
+        query.argtypes = [ctypes.c_void_p, ctypes.c_int, ctypes.c_void_p, wintypes.ULONG, ctypes.c_void_p]
+        buf = ctypes.create_string_buffer(70000)
+        if query(handle, 60, buf, len(buf), None) != 0:     # ProcessCommandLineInformation
+            return ""
+        text = _UnicodeString.from_buffer(buf)
+        return ctypes.wstring_at(text.Buffer, text.Length // 2) if text.Buffer else ""
+    finally:
+        lib.CloseHandle(handle)
+
+
 def _file_major(path: str) -> Optional[int]:
     """The first number of a program's file version."""
     lib = ctypes.WinDLL("version")

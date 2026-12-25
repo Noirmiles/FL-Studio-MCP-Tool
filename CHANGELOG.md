@@ -1,5 +1,24 @@
 # Changelog
 
+## 0.1.4 (2026-12-25)
+
+- Sidechains a track to another one with Fruity Limiter.
+- Reads the playlist while the project is open, places, copies and removes clips,
+  and makes room for an intro.
+- Trims, splits, moves and mutes clips, removes bars, and loops a few bars.
+- Sets each mixer track's own EQ and stereo image, an effect's mix, swing, channel
+  pitch, and the velocity, pan and pitch of steps.
+- Finds and loads samples, and places audio files in the playlist.
+- Draws automation clips for plugin knobs, volume and pan, and changes their points.
+- Exports to WAV, MP3, OGG, FLAC or M4A, with one file per mixer track if wanted.
+- Loads presets, clones patterns, adds markers, plays single notes and jumps to a bar.
+- Deletes effects and channels, and clones channels.
+- Sets send levels in FL Studio 21.
+- Has a [control map](docs/control-map.md) that shows how much of FL Studio it covers.
+- Keeps an error log, with a **Copy error report** button in the status window.
+
+After updating, run `install.ps1` again and restart FL Studio.
+
 ## 0.1.3 (2026-12-25)
 
 - Reads, writes and changes piano-roll notes: melodies, chords, transpose,

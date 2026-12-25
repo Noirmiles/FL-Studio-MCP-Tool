@@ -1,7 +1,13 @@
 # Contributing
 
-Bug reports should include your FL Studio version, the `[FLTune]` line from
-**View > Script output**, and what `fl_status` returns.
+Bug reports should include the error report: open **FL Tune Support** from the Start
+menu and click **Copy error report**. If the script itself doesn't start, add the
+`[FLTune]` lines from **View > Script output**.
+
+## Add a control
+
+The [control map](docs/control-map.md) lists what the server can't do in FL Studio yet,
+with a place to start for each. Pick a row, add the tool, and update the map with it.
 
 ## Set up
 
