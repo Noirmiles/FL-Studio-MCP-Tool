@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.1.2 (2026-12-25)
 
 - Turns knobs to a value in Hz, dB, ms or % on any plugin that shows a number.
 - Reads and changes instruments, channels and the step sequencer.
