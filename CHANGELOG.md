@@ -1,5 +1,18 @@
 # Changelog
 
+## Unreleased
+
+- Turns knobs to a value in Hz, dB, ms or % on any plugin that shows a number.
+- Reads and changes instruments, channels and the step sequencer.
+- Sets the volume of tracks and channels in dB.
+- Sets the tempo, selects patterns, and names and colors tracks, channels and
+  patterns.
+- Watches every track's level while the song plays and lists problems.
+- Fixed: plugins couldn't be added while another window covered FL Studio.
+- Fixed: a request could time out if Windows locked its file for a moment.
+
+After updating, run `install.ps1` again and restart FL Studio.
+
 ## 0.1.1 (2026-12-25)
 
 - Finds your plugins and sorts them by what they do, with a list and a Rescan

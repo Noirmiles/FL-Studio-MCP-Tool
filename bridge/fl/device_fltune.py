@@ -1544,7 +1544,7 @@ _MAX_PATTERN = 999
 
 
 def _get_patterns(req):
-    """[number, name, length in beats] of each used pattern, and the selected one."""
+    """[number, name, length in steps] of each used pattern, and the selected one."""
     try:
         selected = patterns.patternNumber()
         used = [i for i in range(1, patterns.patternMax() + 1)

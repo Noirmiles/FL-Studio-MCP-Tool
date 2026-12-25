@@ -147,7 +147,7 @@ class Steps:
 class Pattern:
     number: int
     name: str
-    beats: Optional[float]
+    steps: Optional[int]
 
 
 @dataclass(frozen=True)
@@ -702,7 +702,7 @@ class FLClient:
         resp = self._request({"op": "get_patterns"})
         try:
             return int(resp["selected"]), [
-                Pattern(int(number), str(name), _opt_float(beats)) for number, name, beats in resp["patterns"]]
+                Pattern(int(number), str(name), None if steps is None else int(steps)) for number, name, steps in resp["patterns"]]
         except (TypeError, KeyError, ValueError) as exc:
             raise FLClientError(f"FL returned unexpected get_patterns shape: {exc}") from exc
 

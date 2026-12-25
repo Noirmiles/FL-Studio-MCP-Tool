@@ -259,7 +259,7 @@ class FakePatterns:
     def patternNumber(self): return self.number
     def patternMax(self): return max(self.names, default=1)
     def isPatternDefault(self, index): return index not in self.names
-    def getPatternLength(self, index): return 4
+    def getPatternLength(self, index): return 16
     def getPatternName(self, index): return self.names.get(index, "Pattern %d" % index)
     def setPatternName(self, index, name): self.names[index] = name
     def getPatternColor(self, index): return self.colors.get(index, 0x485156)

@@ -122,6 +122,12 @@ measurements, so trust your ears.
 | *"What's on my vocal track?"* | Reads volume, pan, mute, solo, plugins, sends and plugin settings |
 | *"Cut 3 dB at 250 Hz"* | Changes the plugin, then reads the value back |
 | *"Turn the vocal down a little and mute the pads"* | Changes volume, pan, mute, solo and sends |
+| *"Set the compressor's attack to 10 ms"* | Turns the knob until the plugin shows 10 ms |
+| *"Turn Serum's main volume down to -12 dB"* | Changes the settings of instruments too |
+| *"Put a kick on every beat and claps on 2 and 4"* | Programs the step sequencer |
+| *"Call track 5 Lead Vox and make it red"* | Names and colors tracks, channels and patterns |
+| *"Set the tempo to 92"* | Changes the tempo, or switches patterns |
+| *"Play it and tell me what's too loud"* | Watches every track's level and lists problems |
 | *"Is my mix too bass-heavy?"* | Measures loudness, frequency balance, transients and stereo width |
 | *"What do I have that removes clicks?"* | Searches your own plugins by what they do |
 | *"Make the vocal clearer and get rid of the clicks"* | Picks from your plugins, adds them to the track and adjusts them |
@@ -129,7 +135,7 @@ measurements, so trust your ears.
 | *"Undo that"* | Puts the old values back, and switches added effects off |
 | *"How do people usually EQ an 808?"* | Searches the bundled mixing notes |
 
-It can't write melodies, record or remove plugins.
+It can't write melodies in the piano roll, record or remove plugins.
 
 ## Compatibility
 
@@ -162,8 +168,9 @@ The app has to support local MCP servers and run on the same PC as FL Studio.
 ## Questions
 
 **Does it work with every plugin?** It can add and adjust the plugins in FL
-Studio's own list. Hz and dB work for Fruity Parametric EQ 2; other plugins use
-values from 0 to 1 until someone [calibrates them](CONTRIBUTING.md#calibrate-a-plugin).
+Studio's own list. 32 plugins were tested in both FL Studio 21 and 2026, from
+Waves, FabFilter, Soundtoys, Valhalla, Plugin Alliance, iZotope, Eventide, IK
+Multimedia and Antares. Hz, dB, ms and % work wherever the plugin shows a number.
 
 **What does undo cover?** Everything except play and stop, until the server
 stops. FL Studio doesn't let scripts remove plugins, so undo switches an added
@@ -183,7 +190,7 @@ to the AI app you connect. This project sends nothing anywhere else.
 ## Documentation
 
 - [Setup guide](docs/setup.md): step by step, with pictures and troubleshooting
-- [Server reference](bridge/README.md): all 17 tools and the settings
+- [Server reference](bridge/README.md): all 26 tools and the settings
 - [Changelog](CHANGELOG.md)
 
 ## Community

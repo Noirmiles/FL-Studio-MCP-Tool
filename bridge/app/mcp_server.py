@@ -343,10 +343,10 @@ def build_server(client: Optional[FLClient] = None, require_wake: bool = True,
 
     @tool(_READ)
     def get_patterns() -> dict[str, Any]:
-        """The patterns in use, with their length in beats, and which one is selected."""
+        """The patterns in use, with their length in steps (16 are one bar in 4/4), and which one is selected."""
         selected, found = client.get_patterns()
         return {"selected": selected,
-                "patterns": [{"pattern": p.number, "name": p.name, "beats": p.beats} for p in found]}
+                "patterns": [{"pattern": p.number, "name": p.name, "steps": p.steps} for p in found]}
 
     @tool(_READ)
     def get_steps(channel: int, steps: int = 16) -> dict[str, Any]:

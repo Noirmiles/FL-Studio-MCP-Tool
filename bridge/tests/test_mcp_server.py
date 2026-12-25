@@ -316,7 +316,7 @@ def test_tempo_and_undo(call):
 def test_patterns_and_undo(call):
     sys.modules["patterns"].names[3] = "Drop"
     assert call("get_patterns") == {"selected": 1, "patterns": [
-        {"pattern": 1, "name": "Pattern 1", "beats": 4}, {"pattern": 3, "name": "Drop", "beats": 4}]}
+        {"pattern": 1, "name": "Pattern 1", "steps": 16}, {"pattern": 3, "name": "Drop", "steps": 16}]}
     assert call("select_pattern", pattern=3) == {"before": 1, "selected": 3}
     call("set_steps", channel=1, name="Kick", steps="x...")
     assert "1..999" in call.error("select_pattern", pattern=0)      # crashes FL if it gets through

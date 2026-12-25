@@ -31,8 +31,9 @@ gear to the plugins that copy it.
 
 ## Calibrate a plugin
 
-This is the easiest way to help. FL Studio only accepts values from 0 to 1;
-calibration measures what each value shows, so the AI can work in Hz and dB.
+FL Studio only accepts values from 0 to 1. For Hz or dB, the server turns the
+knob until the plugin shows the right number, which takes about a second.
+Calibration measures the whole range once, so the value can be set at once.
 
 1. Save your project, stop playback and turn your speakers down. Every knob
    moves through its full range, and is put back afterwards.
