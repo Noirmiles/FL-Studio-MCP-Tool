@@ -126,6 +126,7 @@ measurements, so trust your ears.
 | *"Set the compressor's attack to 10 ms"* | Turns the knob until the plugin shows 10 ms |
 | *"Turn Serum's main volume down to -12 dB"* | Changes the settings of instruments too |
 | *"Put a kick on every beat and claps on 2 and 4"* | Programs the step sequencer |
+| *"Write a sad four-chord progression on the piano"* | Writes the notes into the piano roll, or reads and changes the ones you have |
 | *"Call track 5 Lead Vox and make it red"* | Names and colors tracks, channels and patterns |
 | *"Set the tempo to 92"* | Changes the tempo, or switches patterns |
 | *"Play it and tell me what's too loud"* | Watches every track's level and lists problems |
@@ -136,7 +137,7 @@ measurements, so trust your ears.
 | *"Undo that"* | Puts the old values back, and switches added effects off |
 | *"How do people usually EQ an 808?"* | Searches the bundled mixing notes |
 
-It can't write melodies in the piano roll, record or remove plugins.
+It can't record, arrange the playlist or remove plugins.
 
 ## Compatibility
 
@@ -183,6 +184,10 @@ effect off, or mutes an added instrument. Delete it yourself if you don't want i
 few seconds. Leave the mouse and keyboard alone until it closes, and don't
 minimize FL Studio.
 
+**Does it take over my mouse?** No. Most changes go through FL Studio's own
+scripting. For adding plugins and writing notes, it sends key presses straight to
+FL Studio's window. Setting it up the first time takes a few clicks.
+
 **Does it record me?** Only when you ask for an analysis. It records everything
 playing on your default Windows output for 4 to 16 seconds, measures it on your
 PC and deletes it.
@@ -193,7 +198,7 @@ to the AI app you connect. This project sends nothing anywhere else.
 ## Documentation
 
 - [Setup guide](docs/setup.md): step by step, with pictures and troubleshooting
-- [Server reference](bridge/README.md): all 26 tools and the settings
+- [Server reference](bridge/README.md): all 29 tools and the settings
 - [Changelog](CHANGELOG.md)
 
 ## Community

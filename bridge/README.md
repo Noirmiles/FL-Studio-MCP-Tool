@@ -26,6 +26,7 @@ shows a light for each part of the setup. It never changes your project.
 | `set_plugin_params` | Changes them, in Hz, dB, ms or % where the plugin shows a number |
 | `set_track`, `set_send` | Changes volume (in dB too), pan, mute, solo and routing |
 | `get_steps`, `set_steps` | Reads and programs the step sequencer |
+| `get_notes`, `write_notes`, `edit_notes` | Reads, writes and changes piano-roll notes: melodies, chords, transpose, quantize |
 | `get_patterns`, `select_pattern` | Lists and selects patterns |
 | `set_tempo` | Sets the tempo |
 | `rename` | Names and colors a track, channel or pattern |
@@ -46,6 +47,10 @@ Things to know:
   can't remove plugins.
 - Plugins come from FL Studio's own list. New ones show up after **Find installed
   plugins** in FL Studio's Plugin Manager.
+- For notes, the server writes a small script named `FL Tune Support` into FL
+  Studio's `Piano roll scripts` folder and has FL Studio run it. The piano roll
+  opens and its menu shows for a moment. FL Studio's own undo history gets a step
+  each time, even for reading.
 - `watch_levels` reads FL Studio's meters about 20 times a second or less, so it
   can miss a very short peak.
 - To add a plugin, the server briefly puts a copy of its entry in a folder named

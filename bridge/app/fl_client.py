@@ -723,6 +723,22 @@ class FLClient:
         except (TypeError, KeyError, ValueError) as exc:
             raise FLClientError(f"FL returned unexpected set_look shape: {exc}") from exc
 
+    # --- piano roll ------------------------------------------------------
+
+    def open_piano_roll(self, channel: int, expect_name: str) -> int:
+        """Show a channel's notes; gives the number of the selected pattern."""
+        resp = self._request({"op": "open_piano_roll", "channel": int(channel), "expect_name": expect_name})
+        try:
+            return int(resp["pattern"])
+        except (TypeError, KeyError, ValueError) as exc:
+            raise FLClientError(f"FL returned unexpected open_piano_roll shape: {exc}") from exc
+
+    def open_piano_menu(self) -> None:
+        self._request({"op": "open_piano_menu"})
+
+    def get_hint(self) -> str:
+        return str(self._request({"op": "get_hint"}).get("hint", ""))
+
     def get_peaks(self) -> Peaks:
         resp = self._request({"op": "get_peaks"})
         try:

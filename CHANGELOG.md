@@ -1,5 +1,13 @@
 # Changelog
 
+## Unreleased
+
+- Reads, writes and changes piano-roll notes: melodies, chords, transpose,
+  quantize and humanize.
+- Setup steps for ChatGPT, Codex and other AI apps.
+
+After updating, run `install.ps1` again and restart FL Studio.
+
 ## 0.1.2 (2026-12-25)
 
 - Turns knobs to a value in Hz, dB, ms or % on any plugin that shows a number.

@@ -24,7 +24,7 @@ TOOLS = {
     "set_track", "set_send", "transport", "analyze_audio", "recent_changes",
     "undo_last", "search_mix_notes", "find_plugins", "engineer_gear", "add_effect",
     "add_instrument", "set_effect_enabled", "get_channels", "set_channel", "get_steps",
-    "set_steps", "watch_levels", "get_patterns", "select_pattern", "set_tempo", "rename",
+    "set_steps", "get_notes", "write_notes", "edit_notes", "watch_levels", "get_patterns", "select_pattern", "set_tempo", "rename",
 }
 
 

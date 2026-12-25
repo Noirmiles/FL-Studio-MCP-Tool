@@ -107,10 +107,13 @@ class PickerWindow:
             if before and self._is_fl(self._user32.GetForegroundWindow()):
                 self._activate(before)
 
-    def _is_fl(self, hwnd: Optional[int]) -> bool:
+    def _pid(self, hwnd: Optional[int]) -> int:
         pid = wintypes.DWORD()
         self._user32.GetWindowThreadProcessId(hwnd, ctypes.byref(pid))
-        return os.path.basename(process_path(pid.value) or "").lower() in _FL_EXES
+        return pid.value
+
+    def _is_fl(self, hwnd: Optional[int]) -> bool:
+        return os.path.basename(process_path(self._pid(hwnd)) or "").lower() in _FL_EXES
 
     def _activate(self, hwnd: int) -> None:
         u = self._user32

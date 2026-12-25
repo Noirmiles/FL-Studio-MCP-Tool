@@ -9,10 +9,12 @@ Callers see FL's own numbering: slots 1-10, and pan from -1 to 1.
 import functools
 import logging
 import math
+import random
 import re
 import sys
 import threading
 import time
+from dataclasses import replace
 from pathlib import Path
 from typing import Any, Callable, Literal, Optional
 
@@ -25,13 +27,14 @@ from app import mix_notes
 from app.curves import Physical
 from app.fl_client import ChannelStrip, FLClient, FLClientError, TrackInfo
 from app.mix_check import LevelWatch, check as check_levels
+from app.piano_roll import MAX_NOTES, Note, PianoRoll, Score, pitch_name, pitch_number
 from app.plugin_adder import PluginAddError, PluginAdder
 from app.plugin_library import (
     EFFECT, INSTRUMENT, Plugin, PluginLibrary, database_dir, engineer_gear as gear_in_notes, engineers_using,
 )
 from app.safety import INSTRUMENT_SLOT, SafetyLayer
 
-SCRIPT_VERSION = 7   # must match fl/device_fltune.py
+SCRIPT_VERSION = 8   # must match fl/device_fltune.py
 MAX_WAV_SECONDS = 600
 _DEFAULT_NAME = re.compile(r"^(Insert|Track) \d+$")
 
@@ -57,6 +60,9 @@ Tools for mixing in FL Studio. Call fl_status first if anything fails.
   a unit ("35") count as the unit you pass.
 - Instruments sit in the channel rack: get_channels, then get_plugin_params and
   set_plugin_params with channel instead of track and slot.
+- Melodies and chords: get_notes, write_notes and edit_notes work on one channel in
+  the selected pattern. Positions are in beats from 0. FL Studio calls middle C
+  (60) C5, one octave higher than most programs. Drums are easier with set_steps.
 - "What's wrong with my mix?": watch_levels start, let the song play, then
   watch_levels finish. It starts playback, so say so first.
 - Each changing call is one undo step. undo_last restores the values from before
@@ -81,6 +87,24 @@ class ParamChange(BaseModel):
     index: int = Field(ge=0, description="Parameter index from get_plugin_params")
     value: float = Field(description="0 to 1, or a real value when unit is given")
     unit: Optional[str] = Field(None, description="Hz, kHz, dB, ms, s or %; omit for 0 to 1")
+
+
+class NoteChange(BaseModel):
+    pitch: int | str = Field(description='0 to 127, or a name as FL Studio writes it: "C5" is middle C (60)')
+    start: float = Field(ge=0, le=8000, description="Beats from the start of the pattern; the first beat is 0")
+    length: float = Field(gt=0, le=8000, description="Length in beats: 1 is a quarter note in 4/4")
+    velocity: float = Field(0.78, ge=0, le=1)
+    slide: bool = False
+
+
+def _notes_view(score: Score, limit: int = MAX_NOTES) -> dict:
+    def beats(ticks: int) -> float:
+        return round(ticks / score.ppq, 4)
+    notes = sorted(score.notes, key=lambda n: (n.time, n.number))
+    return {"pattern": score.pattern, "count": len(notes), "notes": [
+        {"pitch": n.number, "note": pitch_name(n.number), "start": beats(n.time), "length": beats(n.length),
+         "velocity": round(n.velocity or 0, 3), **({"slide": True} if n.slide else {}),
+         **({"muted": True} if n.muted else {})} for n in notes[:limit]]}
 
 
 def _finite(value: Any) -> Any:
@@ -165,11 +189,11 @@ def _plugin_view(p: Plugin) -> dict:
 
 def build_server(client: Optional[FLClient] = None, require_wake: bool = True,
                  library: Optional[PluginLibrary] = None,
-                 adder: Optional[PluginAdder] = None) -> MCPServer:
+                 adder: Optional[PluginAdder] = None, roll: Optional[PianoRoll] = None) -> MCPServer:
     client = client if client is not None else FLClient()
     library = library if library is not None else PluginLibrary(database_dir(client.bridge_dir))
     adder = adder if adder is not None else PluginAdder(client, library.database)
-    safety = SafetyLayer(client)
+    safety = SafetyLayer(client, roll=roll)
     lock = threading.Lock()   # tools run on worker threads; FL gets one at a time
     watch: list[dict] = []      # the running level watch, and whether it started playback
     server = MCPServer("fltune-support", title="FL Tune Support",
@@ -216,6 +240,12 @@ def build_server(client: Optional[FLClient] = None, require_wake: bool = True,
         if not 1 <= channel <= len(rack):
             raise ToolError(f"There is no channel {channel}; the channel rack has {len(rack)}")
         return rack[channel - 1]
+
+    def named_channel(channel: int, name: str) -> ChannelStrip:
+        found = find_channel(channel)
+        if found.name.strip().lower() != name.strip().lower():
+            raise ToolError(f"Channel {channel} is {found.name}, not {name}. Nothing was changed.")
+        return found
 
     def locate(track: Optional[int], slot: Optional[int], channel: Optional[int]) -> tuple[int, int, str, dict]:
         """Where a plugin is: FL's own track and slot, its name, and how to say it."""
@@ -604,12 +634,77 @@ def build_server(client: Optional[FLClient] = None, require_wake: bool = True,
         text = "".join(steps.lower().split()).replace("-", ".").replace("|", "")
         if not text or text.strip("x."):
             raise ToolError("steps may only contain x, . and spaces")
-        found = find_channel(channel)
-        if found.name.strip().lower() != name.strip().lower():
-            raise ToolError(f"Channel {channel} is {found.name}, not {name}. Nothing was changed.")
+        found = named_channel(channel, name)
         done = safety.set_steps(channel - 1, text, found.name)
         return {"channel": channel, "name": found.name, "pattern": done.pattern,
                 "pattern_name": done.pattern_name, "before": _bars(done.before), "after": _bars(done.steps)}
+
+    @tool(_WRITE)
+    def get_notes(channel: int, limit: int = 500) -> dict[str, Any]:
+        """Read a channel's piano-roll notes in the selected pattern.
+
+        start and length are in beats. The piano roll opens in FL Studio, and its menu
+        shows for a moment."""
+        return _notes_view(safety.read_notes(channel - 1, find_channel(channel).name), max(1, limit))
+
+    @tool(_WRITE)
+    def write_notes(channel: int, name: str, notes: list[NoteChange],
+                    mode: Literal["add", "replace"] = "add") -> dict[str, Any]:
+        """Write a melody, bassline or chords into a channel's piano roll, in the selected pattern.
+
+        Notes with the same start make a chord. "add" keeps the notes that are there;
+        "replace" clears the channel's notes in this pattern first. `name` is the name
+        get_channels shows. Use select_pattern first for a new pattern. One undo step."""
+        if not notes and mode == "add":
+            raise ToolError('Pass at least one note, or mode "replace" to clear the channel')
+        found = named_channel(channel, name)
+        pitches = [pitch_number(n.pitch) for n in notes]
+        before = safety.read_notes(channel - 1, found.name)
+        new = [Note(pitch, round(n.start * before.ppq), max(1, round(n.length * before.ppq)), n.velocity,
+                    slide=n.slide) for pitch, n in zip(pitches, notes)]
+        kept = list(before.notes) if mode == "add" else []
+        after = safety.write_notes(channel - 1, found.name, before, kept + new)
+        return {"channel": channel, "name": found.name, "count_before": len(before.notes), **_notes_view(after)}
+
+    @tool(_WRITE)
+    def edit_notes(channel: int, name: str, transpose: int = 0, quantize: Optional[float] = None,
+                   strength: float = 1.0, velocity_scale: float = 1.0, humanize: float = 0.0,
+                   from_beat: float = 0.0, to_beat: Optional[float] = None) -> dict[str, Any]:
+        """Change the notes a channel already has in the selected pattern. One undo step.
+
+        transpose is in semitones (12 is an octave). quantize moves note starts to a grid
+        in beats (0.25 is a sixteenth in 4/4), all the way at strength 1. humanize, 0 to 1,
+        loosens timing and velocity a little. Only notes that start from from_beat up to,
+        but not including, to_beat are changed."""
+        if quantize is not None and not 0.01 <= quantize <= 64:
+            raise ToolError("quantize must be between 0.01 and 64 beats")
+        unit_range("strength", strength)
+        unit_range("humanize", humanize)
+        if not 0 <= velocity_scale <= 10:
+            raise ToolError("velocity_scale must be between 0 and 10")
+        found = named_channel(channel, name)
+        before = safety.read_notes(channel - 1, found.name)
+        ppq = before.ppq
+
+        def edited(n: Note) -> Note:
+            if n.time < from_beat * ppq or to_beat is not None and n.time >= to_beat * ppq:
+                return n
+            start = float(n.time)
+            if quantize is not None:
+                grid = quantize * ppq
+                start += (math.floor(start / grid + 0.5) * grid - start) * strength
+            start += random.uniform(-0.04, 0.04) * humanize * ppq
+            velocity = (n.velocity or 0) * velocity_scale * (1 + random.uniform(-0.15, 0.15) * humanize)
+            return replace(n, number=n.number + transpose, time=max(0, round(start)),
+                           velocity=min(1.0, max(0.0, velocity)))
+        notes = [edited(n) for n in before.notes]
+        if any(not 0 <= n.number <= 127 for n in notes):
+            raise ToolError(f"Transposing by {transpose} would move notes out of range. Nothing was changed.")
+        changed = sum(a != b for a, b in zip(before.notes, notes))
+        if not changed:
+            return {"channel": channel, "name": found.name, "changed": 0, **_notes_view(before)}
+        after = safety.write_notes(channel - 1, found.name, before, notes)
+        return {"channel": channel, "name": found.name, "changed": changed, **_notes_view(after)}
 
     @tool(_WRITE)
     def set_send(from_track: int, to_track: int, enabled: bool = True,

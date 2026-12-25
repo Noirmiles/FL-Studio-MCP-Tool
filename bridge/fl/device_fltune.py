@@ -55,7 +55,7 @@ except ImportError:         # FL 21: replaced by the small versions below
     json = None
 
 # Bump when an op changes, so the app can spot an outdated installed copy.
-SCRIPT_VERSION = 7
+SCRIPT_VERSION = 8
 
 # FL scripts run as exec()'d strings, so __file__ is undefined.
 BRIDGE_DIR = "" if _os is None else (
@@ -536,6 +536,12 @@ def _dispatch(req):
         return _select_pattern(req)
     if op == "set_look":
         return _set_look(req)
+    if op == "open_piano_roll":
+        return _open_piano_roll(req)
+    if op == "open_piano_menu":
+        return _open_piano_menu(req)
+    if op == "get_hint":
+        return _get_hint(req)
     return {"status": "error", "message": "unknown op: %r" % op}
 
 
@@ -1599,6 +1605,44 @@ def _set_look(req):
         return {"status": "ok", "before": before, "after": look()}
     except Exception as exc:  # noqa: BLE001
         return {"status": "error", "message": "could not change its name or colour: %s" % exc}
+
+
+# --- Piano roll (the app runs its own piano-roll script; see app/piano_roll.py) ---
+
+_PIANO_ROLL = 3         # midi.widPianoRoll, and midi.EE_PR is 1
+_FPT_MENU = 90          # midi.FPT_Menu
+
+
+def _open_piano_roll(req):
+    """Show a channel's notes in the selected pattern."""
+    index, problem = _same_channel(req)
+    if problem:
+        return problem
+    try:
+        channels.selectOneChannel(index)
+        for _ in range(2):      # this closes the piano roll if it already shows the channel
+            ui.openEventEditor(channels.getRecEventId(index), 1)
+            if ui.getVisible(_PIANO_ROLL):
+                break
+        ui.setFocused(_PIANO_ROLL)
+        return {"status": "ok", "pattern": patterns.patternNumber()}
+    except Exception as exc:  # noqa: BLE001
+        return {"status": "error", "message": "could not open the piano roll: %s" % exc}
+
+
+def _open_piano_menu(req):
+    try:
+        if not ui.getFocused(_PIANO_ROLL):
+            return {"status": "error", "message": "the piano roll couldn't be brought to the front"}
+        transport.globalTransport(_FPT_MENU, 1)
+        return {"status": "ok"}
+    except Exception as exc:  # noqa: BLE001
+        return {"status": "error", "message": "could not open the piano roll's menu: %s" % exc}
+
+
+def _get_hint(req):
+    """The text in FL's hint bar."""
+    return {"status": "ok", "hint": _name(ui.getHintMsg)}
 
 
 # --- Levels ---------------------------------------------------------------

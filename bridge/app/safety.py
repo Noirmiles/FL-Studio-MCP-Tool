@@ -60,6 +60,7 @@ from app.curves import (
 from app.fl_client import (
     FLClient, FLClientError, ParamBatch, ParamWriteResult, WriteEcho, Look, Steps,
 )
+from app.piano_roll import Note, PianoRoll, PianoRollError, Score
 from app.seek import seek
 
 MAX_ENTRIES = 50
@@ -198,8 +199,10 @@ class SafetyLayer:
         log: Optional[ChangeLog] = None,
         curves: Optional[CurveSet] = None,
         settle_s: float = SETTLE_S,
+        roll: Optional[PianoRoll] = None,
     ) -> None:
         self._client = client
+        self._piano_roll = roll
         self._log = log if log is not None else ChangeLog()
         self._curves = curves if curves is not None else default_curves()
         self._settle_s = settle_s
@@ -539,6 +542,38 @@ class SafetyLayer:
                              label=f"name or color of {kind} {before.name}")
         return before, after
 
+    @property
+    def _roll(self) -> PianoRoll:
+        if self._piano_roll is None:
+            self._piano_roll = PianoRoll(self._client)
+        return self._piano_roll
+
+    def read_notes(self, channel: int, name: str) -> Score:
+        return self._roll.read(channel, name)
+
+    def write_notes(self, channel: int, name: str, before: Score, notes: list[Note]) -> Score:
+        """Replace a channel's notes. `before` is what read_notes just gave."""
+        entry = {"op": "write_notes", "channel": channel, "channel_name": name,
+                 "pattern": before.pattern, "before": before.notes}
+        label = f"notes of {name} in pattern {before.pattern}"
+        try:
+            after = self._roll.write(channel, name, notes)
+        except PianoRollError as exc:
+            if "Nothing was changed" not in str(exc):   # it may have been, so undo must cover it
+                self._log.append(entry, label=label)
+            raise
+        if after.notes != before.notes:
+            self._log.append(entry, label=label)
+        return after
+
+    def _restore_notes(self, entry: dict) -> None:
+        selected = self._client.select_pattern(entry["pattern"]).before
+        try:
+            self._roll.write(entry["channel"], entry["channel_name"], entry["before"])
+        finally:
+            if selected and selected != entry["pattern"]:
+                self._client.select_pattern(int(selected))
+
     def record_added_effect(self, track: int, slot: int, plugin_name: str) -> None:
         self._log.append({"op": "add_effect", "track": track, "slot": slot, "plugin_name": plugin_name},
                          label=f"added {plugin_name} (track {track} slot {slot + 1})")
@@ -561,7 +596,7 @@ class SafetyLayer:
         for entry in entries:
             try:
                 n, issues = self._restore(entry)
-            except (FLClientError, ValueError) as exc:
+            except (FLClientError, PianoRollError, ValueError) as exc:
                 problems.append(f"{entry['label']}: {exc}")
                 continue
             restored += n
@@ -601,6 +636,9 @@ class SafetyLayer:
             return 1, []
         if op == "add_instrument":
             self._client.mute_channel(entry["channel"], True, entry["channel_name"])
+            return 1, []
+        if op == "write_notes":
+            self._restore_notes(entry)
             return 1, []
         before = entry["before"]
         if op == "set_steps":

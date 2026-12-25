@@ -206,6 +206,11 @@ class FakeTransport:
     def isPlaying(self): return 1 if self._playing else 0
     def isRecording(self): return 1 if self._recording else 0
 
+    def globalTransport(self, command, value):
+        import sys
+        assert command == 90, "only the piano roll's menu is simulated"
+        sys.modules["ui"].menu = True
+
     # --- Transport write APIs (Phase 3, Task 5) -------------------------
     def start(self):
         """Toggles play/pause, matching real FL API."""
@@ -242,6 +247,9 @@ class FakeChannels:
 
     def setGridBit(self, index, position, value):
         (self.grid.add if value else self.grid.discard)(self._step(index, position))
+
+    def selectOneChannel(self, index): self.selected = index
+    def getRecEventId(self, index): return index
 
     def channelCount(self, globalCount=False): return len(self.names)
     def getChannelName(self, index): return self.names[index]
@@ -286,6 +294,11 @@ class FakeUI:
             self.focused = None
 
     def getFocused(self, window): return self.focused == window
+    # the piano roll: opening the channel it already shows closes it
+    channel, menu, hint, first_tool = None, False, "", "Semi-algorithmic riff creator"
+    def openEventEditor(self, event, mode): self.channel = None if self.channel == event else event
+    def getVisible(self, window): return self.channel is not None
+    def getHintMsg(self): return self.hint
     def showPicker(self, x, category): self.picker = category
 
 
