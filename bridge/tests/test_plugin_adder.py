@@ -5,10 +5,10 @@ from pathlib import Path
 
 import pytest
 
-from app import plugin_adder
-from app.fl_client import FLClient, FLClientError
-from app.plugin_adder import TEMP_FOLDER, PluginAddError, PluginAdder
-from app.plugin_library import EFFECT, INSTRUMENT, PluginLibrary
+from fltune import plugin_adder
+from fltune.fl_client import FLClient, FLClientError
+from fltune.plugin_adder import TEMP_FOLDER, PluginAddError, PluginAdder
+from fltune.plugin_library import EFFECT, INSTRUMENT, PluginLibrary
 from tests.fake_fl_filesystem import FakeFLFilesystem
 from tests.fake_plugin_database import FakePicker, add_plugin
 from tests.fixtures.fake_fl_modules import install_fakes, uninstall_fakes
@@ -17,7 +17,7 @@ from tests.fixtures.fake_fl_modules import install_fakes, uninstall_fakes
 @pytest.fixture
 def fl():
     install_fakes()
-    path = Path(__file__).parent.parent / "fl" / "device_fltune.py"
+    path = Path(__file__).parent.parent / "fltune" / "fl" / "device_fltune.py"
     spec = importlib.util.spec_from_file_location("device_fltune", path)
     mod = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(mod)

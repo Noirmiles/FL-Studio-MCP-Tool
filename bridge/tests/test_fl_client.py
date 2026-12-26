@@ -2,8 +2,8 @@ from pathlib import Path
 
 import pytest
 
-from app.fl_client import FLClient, FLClientError, ParamInfo, PluginInfo
-from app.fl_client import TrackInfo, SlotInfo, RoutingInfo, MixerState
+from fltune.fl_client import FLClient, FLClientError, ParamInfo, PluginInfo
+from fltune.fl_client import TrackInfo, SlotInfo, RoutingInfo, MixerState
 from tests.fake_fl_filesystem import FakeFLFilesystem
 
 
@@ -525,7 +525,7 @@ def test_find_wake_port_is_case_insensitive(tmp_path):
 def test_find_wake_port_returns_none_and_warns_when_missing(tmp_path, caplog):
     client = _client(tmp_path)
     mido = _FakeMidoPorts(["Microsoft GS Wavetable Synth 0"])
-    with caplog.at_level("WARNING", logger="app.fl_client"):
+    with caplog.at_level("WARNING", logger="fltune.fl_client"):
         assert client._find_wake_port(mido) is None
     assert "FLTune-Midi" in caplog.text
 

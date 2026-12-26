@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.1.5 (2026-12-25)
+
+- Installs with one command from PyPI, as `fl-studio-mcp-tool`. No ZIP file, and no
+  Python to set up first.
+- Buttons add it to Cursor and VS Code.
+- Installs or updates its FL Studio script by itself when an AI app starts it.
+
+If you have 0.1.4 or older, see
+[Updating from an older version](docs/setup.md#updating-from-an-older-version).
+
 ## 0.1.4 (2026-12-25)
 
 - Sidechains a track to another one with Fruity Limiter.

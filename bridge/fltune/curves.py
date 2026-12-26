@@ -6,7 +6,7 @@ parameter, stored as a table of (normalized, physical) points and
 interpolated between them. With a curve, the model can ask for "250 Hz"
 and the code works out the float.
 
-Curve files live in app/data/curves/*.json, one per plugin:
+Curve files live in fltune/data/curves/*.json, one per plugin:
 
     {"plugin": "Fruity Parametric EQ 2", "source": "analytic",
      "params": [{"match": "band # freq", "unit": "Hz", "scale": "log",

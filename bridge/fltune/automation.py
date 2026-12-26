@@ -11,11 +11,11 @@ from dataclasses import replace
 from pathlib import Path
 from typing import Callable
 
-from app.fl_client import FLClient
-from app.fl_files import Point, curve_file, read_curve
-from app.fl_menus import FLMenus, MenuError
-from app.playlist import Playlist
-from app.project_file import Clip
+from fltune.fl_client import FLClient
+from fltune.fl_files import Point, curve_file, read_curve
+from fltune.fl_menus import FLMenus, MenuError
+from fltune.playlist import Playlist
+from fltune.project_file import Clip
 
 MAX_POINTS = 500
 

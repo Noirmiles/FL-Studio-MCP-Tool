@@ -42,21 +42,28 @@ assumes nothing. The short version:
 1. **Install** the [required software](#required-software), and open FL Studio once.
 2. **Create a port.** In loopMIDI, type `FLTune-Midi` and click **+**. Leave
    loopMIDI running.
-3. **Install the server.** [Download this project](https://github.com/Noirmiles/FL-Studio-MCP-Tool/archive/refs/heads/main.zip),
-   unzip it somewhere permanent, open PowerShell in its `bridge` folder and run:
+3. **Install the tool.** Open PowerShell and run these one at a time:
 
    ```powershell
-   powershell -ExecutionPolicy Bypass -File .\install.ps1
+   uv tool install fl-studio-mcp-tool
+   ```
+
+   ```powershell
+   uvx fl-studio-mcp-tool setup
    ```
 
 4. **Set up FL Studio.** Restart it, open **Options > MIDI settings**, select
    the `FLTune-Midi` input, turn on **Enable** and set **Controller type** to
    **FLTune Support**. FL Studio 21 needs
    [one extra step](docs/setup.md#extra-step-for-fl-studio-21).
-5. **Connect your AI.** For Claude Code, run this in the same `bridge` folder:
+5. **Connect your AI.** Cursor and VS Code have a button:
+
+   <a href="https://cursor.com/en/install-mcp?name=fltune&config=eyJjb21tYW5kIjoidXZ4IiwiYXJncyI6WyJmbC1zdHVkaW8tbWNwLXRvb2wiXX0%3D"><img alt="Add to Cursor" src="https://img.shields.io/badge/Add%20to%20Cursor-1b2330?style=for-the-badge" height="32"></a> <a href="https://vscode.dev/redirect/mcp/install?name=fltune&config=%7B%22command%22%3A%22uvx%22%2C%22args%22%3A%5B%22fl-studio-mcp-tool%22%5D%7D"><img alt="Add to VS Code" src="https://img.shields.io/badge/Add%20to%20VS%20Code-0078d4?style=for-the-badge" height="32"></a>
+
+   For Claude Code, run this:
 
    ```powershell
-   claude mcp add --scope user fltune -- "$PWD\.venv\Scripts\fltune-mcp.exe"
+   claude mcp add --scope user fltune -- uvx fl-studio-mcp-tool
    ```
 
    For [ChatGPT](docs/setup.md#chatgpt-and-codex), [Claude Desktop](docs/setup.md#claude-desktop)
@@ -65,7 +72,7 @@ assumes nothing. The short version:
 Then ask: *"Is FL Studio connected?"*
 
 Something not working? Open **FL Tune Support** from the Start menu. Its lights
-show which part needs fixing, and how. The installer adds it for you, and it's also a
+show which part needs fixing, and how. Setup adds it for you, and it's also a
 [separate download](https://github.com/Noirmiles/FL-Studio-MCP-Tool/releases/latest).
 
 <img src="docs/assets/status-window.png" alt="The FL Tune Support window. loopMIDI, the FLTune-Midi port, the FL Studio script, FL Studio and Your plugins have green lights. The AI app light is gray, with a Show me how button." width="420" />
@@ -79,7 +86,7 @@ show which part needs fixing, and how. The installer adds it for you, and it's a
 |---|---|---|
 | Windows | | Tested on Windows 11 |
 | FL Studio | [image-line.com](https://www.image-line.com/fl-studio-download/) | Tested in 2026 and 21.2.3 |
-| Python 3.11, 3.12 or 3.13 | [python.org](https://www.python.org/downloads/latest/python3.13/) | Turn on **Add python.exe to PATH** in the installer |
+| uv | In PowerShell: `winget install --id=astral-sh.uv -e` | Free. Installs the tool, and Python if you need it. Open a new PowerShell window afterwards |
 | loopMIDI | [tobias-erichsen.de](https://www.tobias-erichsen.de/software/loopmidi.html) | Free. Links the server to FL Studio |
 | An AI app, any one of these | **ChatGPT:** [desktop app](https://chatgpt.com/download) or [Codex](https://learn.chatgpt.com/docs/extend/mcp)<br>**Claude:** [desktop app](https://claude.com/download) or [Claude Code](https://code.claude.com/docs/en/setup)<br>**Other LLMs:** any app that runs local MCP servers, such as [LM Studio](https://lmstudio.ai/), [Cursor](https://cursor.com/) or [VS Code](https://code.visualstudio.com/) | See [which AI apps work](#which-ai-apps-work) |
 
@@ -229,7 +236,7 @@ to the AI app you connect. This project sends nothing anywhere else.
 ## Documentation
 
 - [Setup guide](docs/setup.md): step by step, with pictures and troubleshooting
-- [Server reference](bridge/README.md): all 29 tools and the settings
+- [Server reference](bridge/README.md): all the tools and the settings
 - [Changelog](CHANGELOG.md)
 
 ## Community

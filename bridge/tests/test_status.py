@@ -4,9 +4,9 @@ import sys
 
 import pytest
 
-from app import status
-from app.fl_client import FLClientError
-from app.status import BAD, OK, WAIT, Checker
+from fltune import setup_command, status
+from fltune.fl_client import FLClientError
+from fltune.status import BAD, OK, WAIT, Checker
 from tests.fake_plugin_database import add_plugin
 
 LATEST = status.script_version(status.bundled_script())
@@ -159,3 +159,60 @@ def test_plugins_are_counted_and_a_missing_list_is_not_a_fault(folder):
     list_dir.rename(folder / "moved")
     row = run(folder)[5]
     assert (row.state, row.action) == (WAIT, "")
+
+
+# --- installing by itself ---
+
+def test_the_script_is_installed_when_missing_or_older(folder):
+    script = folder / status.SCRIPT_NAME
+    assert not status.update_script(folder)
+    script.unlink()
+    assert status.update_script(folder) and status.script_version(script) == LATEST
+    script.write_text(f"SCRIPT_VERSION = {LATEST - 1}\n")
+    assert status.update_script(folder) and status.script_version(script) == LATEST
+
+
+def test_a_newer_script_is_left_alone(folder):
+    script = folder / status.SCRIPT_NAME
+    script.write_text(f"SCRIPT_VERSION = {LATEST + 1}\n")
+    assert not status.update_script(folder)
+    assert status.script_version(script) == LATEST + 1
+
+
+def test_nothing_is_created_before_fl_studio_ran_once(tmp_path):
+    with pytest.raises(OSError, match="Open FL Studio once"):
+        status.update_script(tmp_path / "Hardware" / "FLTune Support")
+    assert not list(tmp_path.iterdir())
+
+
+def test_the_server_counts_under_either_name(folder):
+    for exe in status.SERVER_EXES:
+        assert run(folder, running={**without("fltune-mcp.exe"), exe: 3})[-1].state == OK
+
+
+# --- the setup command ---
+
+def test_setup_installs_the_script_and_a_working_shortcut(folder, tmp_path, monkeypatch, capsys):
+    (folder / status.SCRIPT_NAME).unlink()
+    menu, env = tmp_path / "Start $menu's", tmp_path / "env"
+    menu.mkdir()
+    (env / "Scripts").mkdir(parents=True)
+    exe = env / "Scripts" / "fltune-status.exe"
+    exe.touch()
+    monkeypatch.setattr(setup_command.sys, "prefix", str(env))
+    assert setup_command.run(folder, menu) == 0
+    assert (folder / status.SCRIPT_NAME).is_file() and (menu / setup_command.SHORTCUT).is_file()
+    assert "Added 'FL Tune Support'" in capsys.readouterr().out
+
+
+def test_setup_says_what_to_do_without_fl_studio(tmp_path, capsys):
+    assert setup_command.run(tmp_path / "Hardware" / "FLTune Support", tmp_path) == 1
+    assert "Open FL Studio once" in capsys.readouterr().err
+
+
+def test_no_shortcut_into_the_uv_cache(tmp_path):
+    for parts, found in ((("uv", "cache", "archive-v0", "abc"), False), (("uv", "tools", "fl"), True)):
+        exe = tmp_path.joinpath(*parts, "Scripts", "fltune-status.exe")
+        exe.parent.mkdir(parents=True)
+        exe.touch()
+        assert (setup_command.status_exe(tmp_path.joinpath(*parts)) == exe) == found

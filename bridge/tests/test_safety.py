@@ -9,8 +9,8 @@ from pathlib import Path
 
 import pytest
 
-from app.fl_client import FLClient, FLClientError
-from app.safety import MAX_ENTRIES, ChangeLog, SafetyLayer
+from fltune.fl_client import FLClient, FLClientError
+from fltune.safety import MAX_ENTRIES, ChangeLog, SafetyLayer
 from tests.fake_fl_filesystem import FakeFLFilesystem
 from tests.fixtures.fake_fl_modules import install_fakes, uninstall_fakes
 
@@ -19,7 +19,7 @@ from tests.fixtures.fake_fl_modules import install_fakes, uninstall_fakes
 def fl():
     install_fakes()
     sys.modules.pop("device_fltune", None)
-    p = Path(__file__).parent.parent / "fl" / "device_fltune.py"
+    p = Path(__file__).parent.parent / "fltune" / "fl" / "device_fltune.py"
     spec = importlib.util.spec_from_file_location("device_fltune", p)
     mod = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(mod)

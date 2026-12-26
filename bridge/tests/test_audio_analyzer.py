@@ -34,7 +34,7 @@ def _white_noise(dur_s: float, sample_rate: int = 44100, amp: float = 0.1) -> np
 
 
 def test_analyze_returns_schema_v1(tmp_path):
-    from app.audio.analyzer import analyze_wav, SCHEMA_VERSION
+    from fltune.audio.analyzer import analyze_wav, SCHEMA_VERSION
     wav = tmp_path / "test.wav"
     _write_wav(wav, _sine(440, 4.0))
     result = analyze_wav(wav)
@@ -46,7 +46,7 @@ def test_analyze_returns_schema_v1(tmp_path):
 
 
 def test_analyze_loudness_sub_keys(tmp_path):
-    from app.audio.analyzer import analyze_wav
+    from fltune.audio.analyzer import analyze_wav
     wav = tmp_path / "test.wav"
     _write_wav(wav, _sine(440, 4.0))
     result = analyze_wav(wav)
@@ -57,7 +57,7 @@ def test_analyze_loudness_sub_keys(tmp_path):
 
 
 def test_analyze_spectrum_bands_present(tmp_path):
-    from app.audio.analyzer import analyze_wav
+    from fltune.audio.analyzer import analyze_wav
     wav = tmp_path / "test.wav"
     _write_wav(wav, _white_noise(4.0))
     result = analyze_wav(wav)
@@ -69,7 +69,7 @@ def test_analyze_spectrum_bands_present(tmp_path):
 
 
 def test_analyze_detects_440hz_peak(tmp_path):
-    from app.audio.analyzer import analyze_wav
+    from fltune.audio.analyzer import analyze_wav
     wav = tmp_path / "test.wav"
     _write_wav(wav, _sine(440, 4.0))
     result = analyze_wav(wav)
@@ -80,7 +80,7 @@ def test_analyze_detects_440hz_peak(tmp_path):
 
 
 def test_analyze_stereo_correlation_1_for_identical_channels(tmp_path):
-    from app.audio.analyzer import analyze_wav
+    from fltune.audio.analyzer import analyze_wav
     wav = tmp_path / "test.wav"
     s = _sine(440, 4.0)
     # Identical L and R
@@ -90,7 +90,7 @@ def test_analyze_stereo_correlation_1_for_identical_channels(tmp_path):
 
 
 def test_analyze_stereo_correlation_negative_for_inverted_channels(tmp_path):
-    from app.audio.analyzer import analyze_wav
+    from fltune.audio.analyzer import analyze_wav
     wav = tmp_path / "test.wav"
     s = _sine(440, 4.0)
     _write_wav(wav, np.column_stack([s, -s]))
@@ -99,13 +99,13 @@ def test_analyze_stereo_correlation_negative_for_inverted_channels(tmp_path):
 
 
 def test_analyze_raises_on_missing_file():
-    from app.audio.analyzer import analyze_wav
+    from fltune.audio.analyzer import analyze_wav
     with pytest.raises(FileNotFoundError):
         analyze_wav(Path("/no/such/file.wav"))
 
 
 def test_analyze_raises_on_too_short_audio(tmp_path):
-    from app.audio.analyzer import analyze_wav, AudioAnalyzeError
+    from fltune.audio.analyzer import analyze_wav, AudioAnalyzeError
     wav = tmp_path / "tiny.wav"
     _write_wav(wav, _sine(440, 0.1))  # 100ms - below the 0.5s floor
     with pytest.raises(AudioAnalyzeError):
@@ -113,7 +113,7 @@ def test_analyze_raises_on_too_short_audio(tmp_path):
 
 
 def test_warnings_fire_on_pathological_input(tmp_path):
-    from app.audio.analyzer import analyze_wav
+    from fltune.audio.analyzer import analyze_wav
     wav = tmp_path / "test.wav"
     # Square wave heavy in low mids -> should trigger boxiness warning
     # Generate a 250 Hz sine + amplitude near 0.99 -> may trigger
@@ -139,7 +139,7 @@ def _kicks(bpm: float, dur_s: float, sample_rate: int = 48000) -> np.ndarray:
 
 
 def _analyze(tmp_path, samples, sample_rate=48000):
-    from app.audio.analyzer import analyze_wav
+    from fltune.audio.analyzer import analyze_wav
     wav = tmp_path / "t.wav"
     _write_wav(wav, samples, sample_rate)
     return analyze_wav(wav)

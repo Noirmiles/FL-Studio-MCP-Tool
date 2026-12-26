@@ -56,15 +56,15 @@ from collections import deque
 from dataclasses import dataclass, field, replace
 from typing import Callable, Optional
 
-from app.curves import (
+from fltune.curves import (
     CurveSet, Physical, canonical_unit, default_curves, parse_display,
 )
-from app.fl_client import (
+from fltune.fl_client import (
     FLClient, FLClientError, ParamBatch, ParamWriteResult, WriteEcho, Look, Setting, Steps, undo_steps,
 )
-from app.fl_menus import MenuError
-from app.piano_roll import Note, PianoRoll, PianoRollError, Score
-from app.seek import seek
+from fltune.fl_menus import MenuError
+from fltune.piano_roll import Note, PianoRoll, PianoRollError, Score
+from fltune.seek import seek
 
 MAX_ENTRIES = 50
 

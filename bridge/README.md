@@ -1,20 +1,34 @@
-# FL Tune Support: the MCP server
+# FL Studio MCP Tool
 
-`app/mcp_server.py` gives AI tools exact control of the FL Studio mixer through
-a control-surface script (`fl/device_fltune.py`). It has no chat of its own: you
-use it from ChatGPT, Claude or another MCP client.
+<!-- mcp-name: io.github.Noirmiles/fl-studio-mcp-tool -->
 
-## Setup
+An MCP server that gives AI apps such as Claude and ChatGPT exact control of FL
+Studio on Windows: mixer, plugins, piano roll, playlist, samples, automation and
+export. It checks each change and can undo it. The app has to run on the same PC as
+FL Studio.
 
-Follow the [setup guide](../docs/setup.md). It covers ChatGPT, Codex, Claude
-Code, Claude Desktop and other MCP clients. The client has to run on the same PC as FL Studio.
+## Install
+
+You need [FL Studio](https://www.image-line.com/fl-studio-download/),
+[loopMIDI](https://www.tobias-erichsen.de/software/loopmidi.html) with a port named
+`FLTune-Midi`, and [uv](https://docs.astral.sh/uv/).
+
+```powershell
+uv tool install fl-studio-mcp-tool
+uvx fl-studio-mcp-tool setup
+```
+
+`setup` copies a script into FL Studio's settings folder. Switch it on in FL Studio's
+MIDI settings, then add the server to your AI app: the command is `uvx`, the argument
+is `fl-studio-mcp-tool`. The [setup guide](https://github.com/Noirmiles/FL-Studio-MCP-Tool/blob/main/docs/setup.md) shows each step.
+
+If the script is missing or out of date, the server installs it when it starts.
 
 ## Status window
 
-`.venv\Scripts\fltune-status.exe`, or **FL Tune Support** in the Start menu,
-shows a light for each part of the setup. It never changes your project. **Copy
-error report** puts the versions, lights and latest errors on the clipboard.
-`tools\build_status_app.ps1` builds it as one file that needs no Python.
+`fltune-status`, or **FL Tune Support** in the Start menu, shows a light for each part
+of the setup. It never changes your project. **Copy error report** puts the versions,
+lights and latest errors on the clipboard.
 
 ## Tools
 
@@ -112,4 +126,7 @@ write. Track, plugin and project names can appear in it.
 
 ## Tests
 
-See [CONTRIBUTING.md](../CONTRIBUTING.md).
+See [CONTRIBUTING.md](https://github.com/Noirmiles/FL-Studio-MCP-Tool/blob/main/CONTRIBUTING.md).
+
+Independent project, not affiliated with Image-Line. See the
+[disclaimer](https://github.com/Noirmiles/FL-Studio-MCP-Tool/blob/main/DISCLAIMER.md).

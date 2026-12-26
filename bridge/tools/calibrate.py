@@ -4,7 +4,7 @@ FL only takes normalized 0..1 floats; what a knob DISPLAYS for each float
 is per-plugin. This sweeps every named parameter of one loaded plugin
 across its range, records the number each position displays, and writes a
 curve file the app uses to turn "250 Hz" into the right float
-(see app/curves.py).
+(see fltune/curves.py).
 
 Parameters that differ only by a number ("Band 1 Freq" .. "Band 24 Freq")
 share one curve, so only the first of each is swept.
@@ -35,9 +35,9 @@ _ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 if _ROOT not in sys.path:
     sys.path.insert(0, _ROOT)
 
-from app.curves import CURVES_DIR, Curve, param_key, parse_display  # noqa: E402
-from app.fl_client import FLClient  # noqa: E402
-from app.safety import SETTLE_S  # noqa: E402
+from fltune.curves import CURVES_DIR, Curve, param_key, parse_display  # noqa: E402
+from fltune.fl_client import FLClient  # noqa: E402
+from fltune.safety import SETTLE_S  # noqa: E402
 
 # FL's set_params / get_params accept at most this many entries per request.
 _CHUNK = 256

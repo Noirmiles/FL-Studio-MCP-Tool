@@ -53,7 +53,7 @@ def fake_pyaudio():
 
 
 def test_capture_writes_wav_with_expected_format(fake_pyaudio, tmp_path):
-    from app.audio.capture import capture_loopback
+    from fltune.audio.capture import capture_loopback
     out = tmp_path / "test.wav"
     capture_loopback(duration_s=4.0, output_path=out)
     assert out.exists()
@@ -65,14 +65,14 @@ def test_capture_writes_wav_with_expected_format(fake_pyaudio, tmp_path):
 
 def test_capture_uses_default_loopback_device_when_unspecified(fake_pyaudio):
     fake, instance, _ = fake_pyaudio
-    from app.audio.capture import capture_loopback
+    from fltune.audio.capture import capture_loopback
     capture_loopback(duration_s=4.0)
     instance.get_default_wasapi_loopback.assert_called_once()
 
 
 def test_capture_uses_explicit_device_index_when_given(fake_pyaudio):
     _, instance, _ = fake_pyaudio
-    from app.audio.capture import capture_loopback
+    from fltune.audio.capture import capture_loopback
     capture_loopback(duration_s=4.0, device_index=12)
     # When index is explicit, it should NOT discover the default.
     instance.get_default_wasapi_loopback.assert_not_called()
@@ -81,7 +81,7 @@ def test_capture_uses_explicit_device_index_when_given(fake_pyaudio):
 
 
 def test_capture_rejects_zero_or_negative_duration():
-    from app.audio.capture import capture_loopback, AudioCaptureError
+    from fltune.audio.capture import capture_loopback, AudioCaptureError
     with pytest.raises(AudioCaptureError):
         capture_loopback(duration_s=0)
     with pytest.raises(AudioCaptureError):
@@ -90,7 +90,7 @@ def test_capture_rejects_zero_or_negative_duration():
 
 def test_capture_raises_when_pyaudiowpatch_missing():
     """If PyAudioWPatch isn't installed, surface a useful error."""
-    from app.audio.capture import capture_loopback, AudioCaptureError
+    from fltune.audio.capture import capture_loopback, AudioCaptureError
     _uninstall_fake_pyaudiowpatch()
     # Also block actual import
     real = sys.modules.pop("pyaudiowpatch", None)

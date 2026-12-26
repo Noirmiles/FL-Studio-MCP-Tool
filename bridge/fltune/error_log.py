@@ -19,7 +19,7 @@ FILE_NAME = "fltune-support.log"
 REPORT_LINES = 80
 _MAX_BYTES = 300_000
 _SHORT = 60
-_log = logging.getLogger("app")
+_log = logging.getLogger("fltune")
 
 
 def path(bridge_dir: Path) -> Path:
@@ -28,7 +28,7 @@ def path(bridge_dir: Path) -> Path:
 
 def version() -> str:
     try:
-        return metadata.version("fltune-support")
+        return metadata.version("fl-studio-mcp-tool")
     except metadata.PackageNotFoundError:
         return "unknown"
 

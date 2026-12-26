@@ -3,10 +3,10 @@ import wave
 
 import pytest
 
-from app.fl_files import AUDIO_CLIP, Point, curve_file, read_curve, sound_preset
-from app.picture import Picture
-from app.project_file import _events
-from app.samples import SampleLibrary, usable
+from fltune.fl_files import AUDIO_CLIP, Point, curve_file, read_curve, sound_preset
+from fltune.picture import Picture
+from fltune.project_file import _events
+from fltune.samples import SampleLibrary, usable
 
 
 def test_a_sound_preset_names_the_file_in_unicode(tmp_path):

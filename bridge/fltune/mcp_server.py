@@ -1,6 +1,6 @@
 """MCP server: lets Claude and other MCP clients work on an FL Studio mix.
 
-Run with `python -m app.mcp_server` (stdio). A thin layer over FLClient and
+Run with `python -m fltune.mcp_server` (stdio). A thin layer over FLClient and
 SafetyLayer. Everything reversible goes through SafetyLayer, and one tool
 call is one undo step. stdout belongs to the protocol; log to stderr.
 
@@ -23,24 +23,24 @@ from mcp.server.mcpserver.exceptions import ToolError
 from mcp.types import ToolAnnotations
 from pydantic import BaseModel, Field
 
-from app import error_log, mix_notes, samples
-from app.automation import MAX_POINTS, Automation, shaped
-from app.curves import Physical
-from app.export import Exporter, Render
-from app.fl_client import ChannelStrip, FLClient, FLClientError, TrackInfo
-from app.fl_files import Point
-from app.fl_menus import LIMITER, FLMenus, MenuError
-from app.mix_check import LevelWatch, check as check_levels
-from app.piano_roll import MAX_NOTES, Note, PianoRoll, PianoRollError, Score, pitch_name, pitch_number
-from app.playlist import MAX_BAR, Playlist, Song
-from app.plugin_adder import PluginAddError, PluginAdder
-from app.plugin_library import (
+from fltune import error_log, mix_notes, samples, setup_command, status
+from fltune.automation import MAX_POINTS, Automation, shaped
+from fltune.curves import Physical
+from fltune.export import Exporter, Render
+from fltune.fl_client import ChannelStrip, FLClient, FLClientError, TrackInfo
+from fltune.fl_files import Point
+from fltune.fl_menus import LIMITER, FLMenus, MenuError
+from fltune.mix_check import LevelWatch, check as check_levels
+from fltune.piano_roll import MAX_NOTES, Note, PianoRoll, PianoRollError, Score, pitch_name, pitch_number
+from fltune.playlist import MAX_BAR, Playlist, Song
+from fltune.plugin_adder import PluginAddError, PluginAdder
+from fltune.plugin_library import (
     EFFECT, INSTRUMENT, Plugin, PluginLibrary, database_dir, engineer_gear as gear_in_notes, engineers_using,
 )
-from app.project_file import AUTOMATION, Clip
-from app.safety import INSTRUMENT_SLOT, SafetyLayer
+from fltune.project_file import AUTOMATION, Clip
+from fltune.safety import INSTRUMENT_SLOT, SafetyLayer
 
-SCRIPT_VERSION = 10   # must match fl/device_fltune.py
+SCRIPT_VERSION = 10   # must match fltune/fl/device_fltune.py
 MAX_WAV_SECONDS = 600
 EXPORT_WAIT_S = 40      # AI apps give up on a tool that takes much longer
 EQ_BANDS = ("low", "mid", "high")
@@ -51,8 +51,8 @@ _NO_PORT = (
     "named FLTune-Midi, then restart FL Studio."
 )
 _OLD_SCRIPT = (
-    "The FLTune Support script in FL Studio is out of date. Run install.ps1 in the "
-    "bridge folder, then restart FL Studio."
+    "The FLTune Support script in FL Studio is out of date. Restart FL Studio "
+    "to load the new one. If that doesn't help, run: fl-studio-mcp-tool setup"
 )
 
 INSTRUCTIONS = """\
@@ -206,8 +206,8 @@ def _bars(steps: str) -> str:
 def _capture_and_analyze(seconds: float) -> dict:
     """Record on a helper thread: WASAPI loopback delivers nothing at all
     while the output is silent, so the read would otherwise never return."""
-    from app.audio.analyzer import analyze_wav
-    from app.audio.capture import capture_loopback
+    from fltune.audio.analyzer import analyze_wav
+    from fltune.audio.capture import capture_loopback
     box: dict = {}
     abandoned = threading.Event()
 
@@ -236,7 +236,7 @@ def _capture_and_analyze(seconds: float) -> dict:
 
 def _analyze_file(wav_path: str) -> dict:
     import soundfile
-    from app.audio.analyzer import analyze_wav
+    from fltune.audio.analyzer import analyze_wav
     path = Path(wav_path)
     if path.suffix.lower() != ".wav" or not path.is_file():
         raise ToolError(f"Not a WAV file: {wav_path}")
@@ -268,7 +268,7 @@ def build_server(client: Optional[FLClient] = None, require_wake: bool = True,
     lock = threading.Lock()   # tools run on worker threads; FL gets one at a time
     automated: set[int] = set()     # channels of the automation clips we made
     watch: list[dict] = []      # the running level watch, and whether it started playback
-    server = MCPServer("fltune-support", title="FL Tune Support",
+    server = MCPServer("fl-studio-mcp-tool", title="FL Tune Support",
                        instructions=INSTRUCTIONS, log_level="WARNING")
 
     def check_wake() -> None:
@@ -417,8 +417,9 @@ def build_server(client: Optional[FLClient] = None, require_wake: bool = True,
             return {"connected": False, "problem": problem}
         with lock:
             if not client.bridge_dir.exists():
-                return down("The FLTune Support script is not installed. Run install.ps1 "
-                            "in the bridge folder, then restart FL Studio.")
+                return down("The FLTune Support script is not installed. Open FL "
+                            "Studio once so it makes its folders, run fl-studio-mcp-tool setup, "
+                            "then restart FL Studio.")
             if require_wake and not client.ensure_wake():
                 return down(_NO_PORT)
             try:
@@ -1666,8 +1667,23 @@ def build_server(client: Optional[FLClient] = None, require_wake: bool = True,
 
 
 def main() -> None:
+    if sys.platform != "win32":
+        sys.exit("FL Studio MCP Tool only works on Windows.")
+    args = sys.argv[1:]
+    if args == ["setup"]:
+        sys.exit(setup_command.run())
+    if args == ["--version"]:
+        print(error_log.version())
+        return
+    if args:
+        sys.exit("Run without arguments to start the server, or with: setup, --version")
     logging.basicConfig(stream=sys.stderr, level=logging.WARNING)
     client = FLClient()
+    try:
+        if status.update_script(client.bridge_dir):
+            logging.getLogger(__name__).warning("Installed the FL Studio script. Restart FL Studio to load it.")
+    except OSError as exc:      # FL Studio isn't set up yet; fl_status says what to do
+        logging.getLogger(__name__).warning("The FL Studio script wasn't installed: %s", exc)
     error_log.start(client.bridge_dir)
     build_server(client).run("stdio")
 

@@ -15,12 +15,12 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Optional
 
-from app.fl_client import FLClient, FLClientError
-from app.plugin_library import EFFECT, INSTRUMENT, PluginLibrary, database_dir
+from fltune.fl_client import FLClient, FLClientError
+from fltune.plugin_library import EFFECT, INSTRUMENT, PluginLibrary, database_dir
 
 OK, BAD, WAIT = "ok", "bad", "wait"     # green, red, grey
 SCRIPT_NAME = "device_fltune.py"
-SERVER_EXE = "fltune-mcp.exe"
+SERVER_EXES = ("fl-studio-mcp-tool.exe", "fltune-mcp.exe")
 FL_EXES = ("fl64.exe", "fl.exe")
 FIRST_FL_WITH_FILES = 24    # older versions answer over MIDI and need port numbers
 
@@ -36,8 +36,7 @@ class Check:
 
 def bundled_script() -> Optional[Path]:
     """The FL Studio script that came with this copy, if there is one."""
-    base = Path(getattr(sys, "_MEIPASS", Path(__file__).resolve().parent.parent))
-    path = base / "fl" / SCRIPT_NAME
+    path = Path(__file__).resolve().parent / "fl" / SCRIPT_NAME
     return path if path.is_file() else None
 
 
@@ -52,12 +51,22 @@ def script_version(path: Path) -> Optional[int]:
 def install_script(bridge_dir: Path) -> None:
     source = bundled_script()
     if source is None:
-        raise OSError("This copy doesn't include the FL Studio script. Run install.ps1 instead.")
+        raise OSError("This copy doesn't include the FL Studio script. Install the tool again.")
     if not bridge_dir.parent.is_dir():
         raise OSError("FL Studio's settings folder wasn't found. Open FL Studio once, "
                       "close it, and try again.")
     bridge_dir.mkdir(exist_ok=True)
     shutil.copyfile(source, bridge_dir / SCRIPT_NAME)
+
+
+def update_script(bridge_dir: Path) -> bool:
+    """Install the script if it is missing or older than ours. Never replaces a newer one."""
+    source = bundled_script()
+    installed = script_version(bridge_dir / SCRIPT_NAME)
+    if source is None or (installed is not None and installed >= (script_version(source) or 0)):
+        return False
+    install_script(bridge_dir)
+    return True
 
 
 def fl_name(major: Optional[int]) -> str:
@@ -177,7 +186,7 @@ class Checker:
 
     def _ai(self, running: dict, fl_ok: bool) -> Check:
         title = "AI app"
-        if SERVER_EXE in running:
+        if any(exe in running for exe in SERVER_EXES):
             return Check(title, OK, "Connected")
         if not fl_ok:
             return Check(title, WAIT, "Waiting for FL Studio")

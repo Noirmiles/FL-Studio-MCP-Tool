@@ -1,6 +1,6 @@
 """A small window with a light for each part of the setup.
 
-Run with `fltune-status`. The checks are in app/status.py; they run on a
+Run with `fltune-status`. The checks are in fltune/status.py; they run on a
 helper thread, so the window never freezes while FL Studio is slow to answer.
 """
 from __future__ import annotations
@@ -17,9 +17,9 @@ from pathlib import Path
 from tkinter import messagebox, ttk
 from typing import Callable, Optional
 
-from app import error_log, status
-from app.plugin_library import EFFECT, INSTRUMENT, PluginLibrary
-from app.status import BAD, OK, Check, Checker
+from fltune import error_log, status
+from fltune.plugin_library import EFFECT, INSTRUMENT, PluginLibrary
+from fltune.status import BAD, OK, Check, Checker
 
 CHECK_EVERY_S = 5
 GUIDE = "https://github.com/Noirmiles/FL-Studio-MCP-Tool/blob/main/docs/setup.md"

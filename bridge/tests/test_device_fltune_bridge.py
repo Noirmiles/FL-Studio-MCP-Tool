@@ -6,11 +6,11 @@ from pathlib import Path
 
 import pytest
 
-from app import fl_client, sysex_link
-from app.safety import SafetyLayer
+from fltune import fl_client, sysex_link
+from fltune.safety import SafetyLayer
 from tests.fixtures.fake_fl_modules import install_fakes, uninstall_fakes
 
-SCRIPT = Path(__file__).parent.parent / "fl" / "device_fltune.py"
+SCRIPT = Path(__file__).parent.parent / "fltune" / "fl" / "device_fltune.py"
 FL_MODULES = {"channels", "patterns", "mixer", "plugins", "ui", "general", "transport", "device",
               "playlist", "arrangement"}
 FL21_BUILT_INS = FL_MODULES | {"sys"}
@@ -126,7 +126,7 @@ def test_mini_json_rejects_malformed_text(text):
 # --- SysEx ---
 
 class LoopbackMidi:
-    """Stands in for app.midi_out: a loopMIDI port with the script on it."""
+    """Stands in for fltune.midi_out: a loopMIDI port with the script on it."""
 
     def __init__(self, script):
         self.script = script

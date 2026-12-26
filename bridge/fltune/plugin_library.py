@@ -17,7 +17,7 @@ from functools import lru_cache
 from pathlib import Path
 from typing import Optional
 
-from app.mix_notes import DATA_DIR
+from fltune.mix_notes import DATA_DIR
 
 EFFECT, INSTRUMENT = "effect", "instrument"
 FOLDERS = {EFFECT: "Effects", INSTRUMENT: "Generators"}

@@ -3,7 +3,7 @@ import math
 
 import pytest
 
-from app.seek import MAX_STEP, seek
+from fltune.seek import MAX_STEP, seek
 
 
 class Knob:
@@ -77,8 +77,8 @@ def test_a_word_is_refused():
 
 def test_undo_waits_for_a_plugin_that_reports_late(tmp_path):
     """FabFilter Pro-C 3 still gives the old value right after a write."""
-    from app.fl_client import ParamBatch, ParamInfo, ParamWriteResult, PluginInfo
-    from app.safety import SafetyLayer
+    from fltune.fl_client import ParamBatch, ParamInfo, ParamWriteResult, PluginInfo
+    from fltune.safety import SafetyLayer
 
     class Late:
         value = 0.2
@@ -98,8 +98,8 @@ def test_undo_waits_for_a_plugin_that_reports_late(tmp_path):
 @pytest.mark.parametrize("ignores, ok", [(1, True), (9, False)])
 def test_an_ignored_write_is_repeated(ignores, ok):
     """Auto-Tune Pro ignores changes for a moment after it loads."""
-    from app.fl_client import ParamBatch, ParamInfo, ParamWriteResult, PluginInfo
-    from app.safety import SafetyLayer
+    from fltune.fl_client import ParamBatch, ParamInfo, ParamWriteResult, PluginInfo
+    from fltune.safety import SafetyLayer
 
     class Busy:
         value, left = 0.2, ignores

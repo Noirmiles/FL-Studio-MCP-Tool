@@ -40,7 +40,7 @@ MCP es la forma estándar en que las aplicaciones de IA usan otros programas. Es
 
 - Windows (probado en Windows 11)
 - [FL Studio](https://www.image-line.com/fl-studio-download/) (probado en 2026 y 21.2.3)
-- [Python](https://www.python.org/downloads/latest/python3.13/) 3.11, 3.12 o 3.13. Activa **Add python.exe to PATH** al instalarlo
+- uv (gratis): en PowerShell, `winget install --id=astral-sh.uv -e`. Después abre una ventana nueva de PowerShell
 - [loopMIDI](https://www.tobias-erichsen.de/software/loopmidi.html) (gratis)
 - Una aplicación de IA compatible con servidores MCP locales: [ChatGPT](https://chatgpt.com/download), [Claude](https://claude.com/download), [Claude Code](https://code.claude.com/docs/en/setup) u otro LLM
 
@@ -50,17 +50,21 @@ La [guía paso a paso](../setup.md) (en inglés) tiene imágenes. En resumen:
 
 1. Instala el software anterior y abre FL Studio una vez.
 2. En loopMIDI, escribe `FLTune-Midi` y pulsa **+**. Deja loopMIDI abierto.
-3. [Descarga el proyecto](https://github.com/Noirmiles/FL-Studio-MCP-Tool/archive/refs/heads/main.zip), descomprímelo en una carpeta permanente, abre PowerShell en su carpeta `bridge` y ejecuta:
+3. Abre PowerShell y ejecuta estos dos comandos, uno por uno:
 
    ```powershell
-   powershell -ExecutionPolicy Bypass -File .\install.ps1
+   uv tool install fl-studio-mcp-tool
+   ```
+
+   ```powershell
+   uvx fl-studio-mcp-tool setup
    ```
 
 4. Reinicia FL Studio, abre **Options > MIDI settings**, selecciona la entrada `FLTune-Midi`, activa **Enable** y elige **FLTune Support** en **Controller type**. FL Studio 21 necesita [un paso más](../setup.md#extra-step-for-fl-studio-21).
-5. Conecta tu IA. Para Claude Code, ejecuta esto en la misma carpeta `bridge`:
+5. Conecta tu IA. Para Claude Code, ejecuta:
 
    ```powershell
-   claude mcp add --scope user fltune -- "$PWD\.venv\Scripts\fltune-mcp.exe"
+   claude mcp add --scope user fltune -- uvx fl-studio-mcp-tool
    ```
 
 Después pregunta: *"¿Está conectado FL Studio?"*

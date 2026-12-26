@@ -11,11 +11,12 @@ with a place to start for each. Pick a row, add the tool, and update the map wit
 
 ## Set up
 
-Follow the [setup guide](docs/setup.md), then install the test packages
-and run the tests from `bridge`:
+You need Python 3.11 or newer. Clone the project and run these in its `bridge` folder.
+The first one installs the server from your copy:
 
 ```powershell
-.\.venv\Scripts\python.exe -m pip install -e ".[audio,dev]"
+powershell -ExecutionPolicy Bypass -File .\install.ps1
+.\.venv\Scripts\python.exe -m pip install -e ".[dev]"
 .\.venv\Scripts\python.exe -m pytest -q
 ```
 
@@ -31,7 +32,7 @@ Fruity Parametric EQ 2 on mixer track 1, start playback, and run:
 ## Sort a plugin
 
 If a plugin is under the wrong job, or under "Not sorted", add a name pattern to
-`bridge/app/data/plugin_jobs.json`. `*` matches anything, and a pattern that
+`bridge/fltune/data/plugin_jobs.json`. `*` matches anything, and a pattern that
 starts with `!` excludes a name. `gear.json` in the same folder links classic
 gear to the plugins that copy it.
 
@@ -50,4 +51,4 @@ Calibration measures the whole range once, so the value can be set at once.
 .\.venv\Scripts\python.exe tools\calibrate.py --track 3 --slot 0
 ```
 
-3. Open a pull request with the new file in `bridge/app/data/curves/`.
+3. Open a pull request with the new file in `bridge/fltune/data/curves/`.

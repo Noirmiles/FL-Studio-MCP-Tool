@@ -7,6 +7,17 @@
     "url": "https://github.com/Noirmiles/FL-Studio-MCP-Tool",
     "source": "github"
   },
-  "version": "0.1.4",
-  "websiteUrl": "https://github.com/Noirmiles/FL-Studio-MCP-Tool#readme"
+  "version": "0.1.5",
+  "websiteUrl": "https://github.com/Noirmiles/FL-Studio-MCP-Tool#readme",
+  "packages": [
+    {
+      "registryType": "pypi",
+      "identifier": "fl-studio-mcp-tool",
+      "version": "0.1.5",
+      "runtimeHint": "uvx",
+      "transport": {
+        "type": "stdio"
+      }
+    }
+  ]
 }

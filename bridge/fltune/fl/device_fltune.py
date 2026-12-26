@@ -27,7 +27,7 @@ Protocol:
 
 FL Studio 21 embeds a cut-down Python 3.9: no standard library (json, os,
 re) and no file access at all. There, requests and replies travel as SysEx
-messages instead (format: see app/sysex_link.py), and replies need the
+messages instead (format: see fltune/sysex_link.py), and replies need the
 FLTune-Midi output to have the same port number as the input. This file must therefore import nothing beyond FL's own
 modules without a fallback, and avoid syntax newer than 3.9.
 """
@@ -293,7 +293,7 @@ def OnSysEx(event):
         print("[FLTune] sysex error: %s" % exc)
 
 
-# --- SysEx bridge (format: see app/sysex_link.py) -----------------------
+# --- SysEx bridge (format: see fltune/sysex_link.py) -----------------------
 
 _SYSEX_HEADER = b"\xf0\x7dFT"
 _SYSEX_REQUEST, _SYSEX_REPLY = 1, 2
@@ -1317,7 +1317,7 @@ def _transport_record(req):
 # --- Adding plugins -----------------------------------------------------
 #
 # Scripts have no call that loads a plugin. They can open FL's plugin picker;
-# the app then picks from it (see app/plugin_adder.py). An effect goes to the
+# the app then picks from it (see fltune/plugin_adder.py). An effect goes to the
 # selected mixer track, but only if the mixer is FL's focused window.
 
 _MIXER_WINDOW = 0       # midi.widMixer
@@ -1664,7 +1664,7 @@ def _set_look(req):
         return {"status": "error", "message": "could not change its name or colour: %s" % exc}
 
 
-# --- Piano roll (the app runs its own piano-roll script; see app/piano_roll.py) ---
+# --- Piano roll (the app runs its own piano-roll script; see fltune/piano_roll.py) ---
 
 _PIANO_ROLL = 3         # midi.widPianoRoll, and midi.EE_PR is 1
 _FPT_MENU = 90          # midi.FPT_Menu
@@ -1702,7 +1702,7 @@ def _get_hint(req):
     return {"status": "ok", "hint": _name(ui.getHintMsg)}
 
 
-# --- Menus and the playlist (see app/fl_menus.py and app/playlist.py) ------
+# --- Menus and the playlist (see fltune/fl_menus.py and fltune/playlist.py) ------
 
 _IN_TICKS = 2                       # midi.SONGLENGTH_ABSTICKS
 _CHANNEL_RACK, _PLAYLIST = 1, 2     # midi.widChannelRack, midi.widPlaylist

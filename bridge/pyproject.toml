@@ -3,36 +3,54 @@ requires = ["setuptools>=77"]
 build-backend = "setuptools.build_meta"
 
 [project]
-name = "fltune-support"
-version = "0.1.4"
-description = "Lets Claude and other AI tools read, adjust and measure your FL Studio mix"
+name = "fl-studio-mcp-tool"
+version = "0.1.5"
+description = "FL Studio MCP server: lets Claude, ChatGPT and other AI apps mix, write notes and arrange in FL Studio on Windows"
+readme = "README.md"
 requires-python = ">=3.11"
 license = "MIT"
-dependencies = ["mcp>=2.4,<3"]
-
-[project.optional-dependencies]
-audio = [
-    "PyAudioWPatch>=0.2.12.7",
+license-files = ["LICENSE"]
+authors = [{ name = "Noirmiles" }]
+keywords = ["fl-studio", "mcp", "mcp-server", "model-context-protocol", "audio", "mixing", "music-production", "daw"]
+classifiers = [
+    "Development Status :: 4 - Beta",
+    "Intended Audience :: End Users/Desktop",
+    "Operating System :: Microsoft :: Windows",
+    "Programming Language :: Python :: 3",
+    "Topic :: Multimedia :: Sound/Audio :: Mixers",
+]
+dependencies = [
+    "mcp>=2.4,<3",
+    "PyAudioWPatch>=0.2.12.7; sys_platform == 'win32'",
     "librosa>=0.10.2",
     "pyloudnorm>=0.1.1",
     "soundfile>=0.12.1",
     "numpy>=1.26.0",
     "scipy>=1.13.0",
 ]
+
+[project.urls]
+Homepage = "https://github.com/Noirmiles/FL-Studio-MCP-Tool"
+"Setup guide" = "https://github.com/Noirmiles/FL-Studio-MCP-Tool/blob/main/docs/setup.md"
+Changelog = "https://github.com/Noirmiles/FL-Studio-MCP-Tool/blob/main/CHANGELOG.md"
+Issues = "https://github.com/Noirmiles/FL-Studio-MCP-Tool/issues"
+
+[project.optional-dependencies]
 dev = ["pytest>=8.0"]
 build = ["pyinstaller>=6.16"]
 
 [project.scripts]
-fltune-mcp = "app.mcp_server:main"
+fl-studio-mcp-tool = "fltune.mcp_server:main"
+fltune-mcp = "fltune.mcp_server:main"
 
 [project.gui-scripts]
-fltune-status = "app.status_window:main"
+fltune-status = "fltune.status_window:main"
 
 [tool.setuptools.packages.find]
-include = ["app*"]
+include = ["fltune*"]
 
 [tool.setuptools.package-data]
-app = ["data/**/*"]
+fltune = ["data/**/*", "fl/*.py"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

@@ -16,10 +16,14 @@ that has **MIDI settings** and MIDI scripting, and has been tested in FL Studio
 
 - **[FL Studio](https://www.image-line.com/fl-studio-download/)**. Open it once,
   so it creates its folders, then close it.
-- **[Python 3.13](https://www.python.org/downloads/latest/python3.13/)**. Near
-  the bottom of that page, download the **Windows installer (64-bit)**. On its
-  first screen, turn on **Add python.exe to PATH**. Versions 3.11 and 3.12 also
-  work.
+- **uv**, a free installer for Python tools. Open **PowerShell** from the Start
+  menu, paste this and press Enter. Then close that window and open a new one:
+
+  ```powershell
+  winget install --id=astral-sh.uv -e
+  ```
+
+  You don't need to install Python; uv gets it if it's missing.
 - **[loopMIDI](https://www.tobias-erichsen.de/software/loopmidi.html)**, which is
   free. It gives FL Studio and the server a cable to talk through.
 - **An AI app that can run local MCP servers.** Pick one:
@@ -46,21 +50,21 @@ left over from an older version.
 
 ## 3. Install the server
 
-1. [Download the project](https://github.com/Noirmiles/FL-Studio-MCP-Tool/archive/refs/heads/main.zip)
-   and unzip it somewhere permanent, such as your Documents folder. If you move
-   it later, you have to install it again.
-2. Open the unzipped folder, then the `bridge` folder inside it.
-3. Right-click an empty spot in that folder and choose **Open in Terminal**.
-4. Paste this and press Enter:
+In PowerShell, run this. It takes a minute or two and downloads about 120 MB:
 
 ```powershell
-powershell -ExecutionPolicy Bypass -File .\install.ps1
+uv tool install fl-studio-mcp-tool
 ```
 
-It takes a few minutes. It copies `device_fltune.py` into
-`Documents\Image-Line\FL Studio\Settings\Hardware\FLTune Support\` and installs
-the Python packages into `bridge\.venv`. It also adds **FL Tune Support** to
-your Start menu. Keep the window open for step 5.
+Then this:
+
+```powershell
+uvx fl-studio-mcp-tool setup
+```
+
+It copies `device_fltune.py` into
+`Documents\Image-Line\FL Studio\Settings\Hardware\FLTune Support\` and adds
+**FL Tune Support** to your Start menu.
 
 **FL Tune Support** shows a light for each part of the setup. Open it now and
 leave it open while you do the next steps:
@@ -77,10 +81,10 @@ see them sorted by what they do. If one is missing, open **Options > Manage
 plugins** in FL Studio and click **Find installed plugins**, then press
 **Rescan** in the list.
 
-If your FL Studio keeps its user data in another folder, also copy
-`bridge\fl\device_fltune.py` to `Settings\Hardware\FLTune Support\` inside that
-folder, and set the `FLTUNE_BRIDGE_DIR` environment variable to the full path of
-that `FLTune Support` folder.
+If your FL Studio keeps its user data in another folder, set the
+`FLTUNE_BRIDGE_DIR` environment variable to the full path of
+`Settings\Hardware\FLTune Support` inside that folder. Then open a new PowerShell
+window and run the setup command again.
 
 ## 4. Set up FL Studio
 
@@ -122,27 +126,34 @@ Then close FL Studio normally, so it saves the settings, and start it again.
 
 ### Claude Code
 
-In the PowerShell window from step 3, which is still in the `bridge` folder, run:
+In PowerShell, run:
 
 ```powershell
-claude mcp add --scope user fltune -- "$PWD\.venv\Scripts\fltune-mcp.exe"
+claude mcp add --scope user fltune -- uvx fl-studio-mcp-tool
 ```
 
 Then start Claude Code again.
+
+### Cursor and VS Code
+
+Click the button for your app, then confirm in the app. These haven't been tested
+with FL Studio yet.
+
+<a href="https://cursor.com/en/install-mcp?name=fltune&config=eyJjb21tYW5kIjoidXZ4IiwiYXJncyI6WyJmbC1zdHVkaW8tbWNwLXRvb2wiXX0%3D"><img alt="Add to Cursor" src="https://img.shields.io/badge/Add%20to%20Cursor-1b2330?style=for-the-badge" height="32"></a> <a href="https://vscode.dev/redirect/mcp/install?name=fltune&config=%7B%22command%22%3A%22uvx%22%2C%22args%22%3A%5B%22fl-studio-mcp-tool%22%5D%7D"><img alt="Add to VS Code" src="https://img.shields.io/badge/Add%20to%20VS%20Code-0078d4?style=for-the-badge" height="32"></a>
 
 ### Claude Desktop
 
 1. Open **Settings > Developer** and click **Edit Config**. This shows a file
    named `claude_desktop_config.json`; open it in Notepad.
-2. Add the server, using the real path to your `bridge` folder. Type every `\`
-   twice. If the file already has an `mcpServers` section, add the `fltune` part
-   inside it.
+2. Add the server. If the file already has an `mcpServers` section, add the
+   `fltune` part inside it.
 
 ```json
 {
   "mcpServers": {
     "fltune": {
-      "command": "C:\\path\\to\\bridge\\.venv\\Scripts\\fltune-mcp.exe"
+      "command": "uvx",
+      "args": ["fl-studio-mcp-tool"]
     }
   }
 }
@@ -155,19 +166,21 @@ has more about local servers.
 
 ### ChatGPT and Codex
 
-If you have the Codex command line, run this in the `bridge` folder:
+If you have the Codex command line, run:
 
 ```powershell
-codex mcp add fltune -- "$PWD\.venv\Scripts\fltune-mcp.exe"
+codex mcp add fltune -- uvx fl-studio-mcp-tool
 ```
 
 If you only have the ChatGPT desktop app, open the file
-`%USERPROFILE%\.codex\config.toml` in Notepad, creating it if it isn't there.
-Add this with the real path to your `bridge` folder, keeping the single quotes:
+`%USERPROFILE%\.codex\config.toml` in Notepad, creating it if it isn't there, and
+add:
 
 ```toml
 [mcp_servers.fltune]
-command = 'C:\path\to\bridge\.venv\Scripts\fltune-mcp.exe'
+command = "uvx"
+args = ["fl-studio-mcp-tool"]
+startup_timeout_sec = 60
 ```
 
 Then quit the app completely and open it again. The desktop app and Codex
@@ -176,8 +189,8 @@ tested with FL Studio yet. ChatGPT in a browser can't reach programs on your PC.
 
 ### Other AI apps
 
-Look for "MCP servers" in the app's settings and use the full path to
-`bridge\.venv\Scripts\fltune-mcp.exe` as the command. It takes no arguments.
+Look for "MCP servers" in the app's settings. The command is `uvx` and its only
+argument is `fl-studio-mcp-tool`.
 
 ## 6. Try it
 
@@ -193,8 +206,20 @@ Support** from the Start menu and look for a red light.
 
 ## Updating from an older version
 
-Download the new version, run `install.ps1` again as in step 3, and restart FL
-Studio. If the new version is in a different folder, repeat step 5 too.
+Close your AI app and **FL Tune Support**, then run these one at a time and restart
+FL Studio:
+
+```powershell
+uv tool upgrade fl-studio-mcp-tool
+```
+
+```powershell
+uvx fl-studio-mcp-tool setup
+```
+
+If you installed 0.1.4 or older from the ZIP file, follow steps 1, 3 and 5 again. In
+Claude Code, first run `claude mcp remove --scope user fltune`. You can then delete
+the old folder.
 
 ## Troubleshooting
 
@@ -211,17 +236,17 @@ once in FL Studio first.
 `Settings\Hardware\FLTune Support\device_fltune.py`, that `FLTune-Midi` is
 enabled as an input, and that you restarted FL Studio.
 
-**"FLTune Support" isn't in the Controller type list.** Run `install.ps1` again
-and restart FL Studio.
+**"FLTune Support" isn't in the Controller type list.** Run
+`uvx fl-studio-mcp-tool setup` again and restart FL Studio.
 
-**`python` isn't recognized.** Run the Python installer again and turn on
-**Add python.exe to PATH**, then open a new PowerShell window.
+**`uv` or `uvx` isn't recognized.** Open a new PowerShell window. If your AI app
+can't find `uvx`, quit it completely and open it again.
 
-**The installer can't find the Hardware folder.** Open FL Studio once, close it,
-and run the command again.
+**Setup says FL Studio's settings folder wasn't found.** Open FL Studio once, close
+it, and run the command again.
 
-**It stopped working after you moved the folder.** Delete the `.venv` folder
-inside `bridge`, then repeat steps 3 and 5.
+**The AI app says the server took too long to start.** Do step 3 first, so nothing
+has to be downloaded when the app starts it.
 
 **Requests time out, or each takes about 5 seconds.** Check that loopMIDI is
 running and its port name starts with `FLTune-Midi`. To use another name, set
@@ -241,10 +266,17 @@ MIDI port as SysEx messages.
 
 ## Uninstall
 
-This removes the script and the Start menu shortcut. Then restart FL Studio and
-delete the project folder.
+Remove `fltune` from your AI app, close it, then run:
+
+```powershell
+uv tool uninstall fl-studio-mcp-tool
+```
+
+This removes the script and the Start menu shortcut:
 
 ```powershell
 Remove-Item -Recurse "$env:USERPROFILE\Documents\Image-Line\FL Studio\Settings\Hardware\FLTune Support"
 Remove-Item "$([Environment]::GetFolderPath('Programs'))\FL Tune Support.lnk"
 ```
+
+Then restart FL Studio.

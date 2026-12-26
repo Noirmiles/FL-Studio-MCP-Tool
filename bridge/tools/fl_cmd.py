@@ -31,12 +31,12 @@ import json
 import os
 import sys
 
-# Make `app.fl_client` importable no matter where this is run from.
+# Make `fltune.fl_client` importable no matter where this is run from.
 _BRIDGE_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 if _BRIDGE_ROOT not in sys.path:
     sys.path.insert(0, _BRIDGE_ROOT)
 
-from app.fl_client import FLClient, FLClientError  # noqa: E402
+from fltune.fl_client import FLClient, FLClientError  # noqa: E402
 
 
 def _coerce(v: str):

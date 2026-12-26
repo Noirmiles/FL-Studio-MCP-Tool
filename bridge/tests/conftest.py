@@ -5,6 +5,6 @@ import pytest
 
 @pytest.fixture(autouse=True)
 def no_real_midi(monkeypatch):
-    from app import midi_out
+    from fltune import midi_out
     monkeypatch.setattr(midi_out, "get_output_names", lambda: [])
     monkeypatch.setattr(midi_out, "get_input_names", lambda: [])

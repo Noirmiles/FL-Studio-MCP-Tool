@@ -17,9 +17,9 @@ from dataclasses import astuple, dataclass, fields
 from pathlib import Path
 from typing import Optional
 
-from app.fl_client import FLClient, FLClientError
-from app.plugin_adder import PickerWindow
-from app.status import process_path
+from fltune.fl_client import FLClient, FLClientError
+from fltune.plugin_adder import PickerWindow
+from fltune.status import process_path
 
 SCRIPT_NAME = "FL Tune Support"
 MAX_NOTES = 2000

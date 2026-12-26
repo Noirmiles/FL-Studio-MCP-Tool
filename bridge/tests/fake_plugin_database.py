@@ -4,8 +4,8 @@ import sys
 from contextlib import contextmanager
 from pathlib import Path
 
-from app.plugin_adder import PickerWindow
-from app.project_file import _events
+from fltune.plugin_adder import PickerWindow
+from fltune.project_file import _events
 
 
 def add_plugin(database: Path, name: str, kind="Effects", folder="VST3", vendor="", category="",

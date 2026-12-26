@@ -40,7 +40,7 @@ MCP est le moyen standard pour les applications d'IA d'utiliser d'autres program
 
 - Windows (testé sous Windows 11)
 - [FL Studio](https://www.image-line.com/fl-studio-download/) (testé avec 2026 et 21.2.3)
-- [Python](https://www.python.org/downloads/latest/python3.13/) 3.11, 3.12 ou 3.13. Cochez **Add python.exe to PATH** à l'installation
+- uv (gratuit) : dans PowerShell, `winget install --id=astral-sh.uv -e`. Ouvrez ensuite une nouvelle fenêtre PowerShell
 - [loopMIDI](https://www.tobias-erichsen.de/software/loopmidi.html) (gratuit)
 - Une application d'IA qui accepte les serveurs MCP locaux : [ChatGPT](https://chatgpt.com/download), [Claude](https://claude.com/download), [Claude Code](https://code.claude.com/docs/en/setup) ou un autre LLM
 
@@ -50,17 +50,21 @@ Le [guide pas à pas](../setup.md) (en anglais) contient des images. En bref :
 
 1. Installez les logiciels ci-dessus et ouvrez FL Studio une fois.
 2. Dans loopMIDI, tapez `FLTune-Midi` et cliquez sur **+**. Laissez loopMIDI ouvert.
-3. [Téléchargez le projet](https://github.com/Noirmiles/FL-Studio-MCP-Tool/archive/refs/heads/main.zip), décompressez-le dans un dossier permanent, ouvrez PowerShell dans son dossier `bridge` et lancez :
+3. Ouvrez PowerShell et lancez ces deux commandes, l'une après l'autre :
 
    ```powershell
-   powershell -ExecutionPolicy Bypass -File .\install.ps1
+   uv tool install fl-studio-mcp-tool
+   ```
+
+   ```powershell
+   uvx fl-studio-mcp-tool setup
    ```
 
 4. Redémarrez FL Studio, ouvrez **Options > MIDI settings**, sélectionnez l'entrée `FLTune-Midi`, activez **Enable** et choisissez **FLTune Support** dans **Controller type**. FL Studio 21 demande [une étape de plus](../setup.md#extra-step-for-fl-studio-21).
-5. Connectez votre IA. Pour Claude Code, lancez ceci dans le même dossier `bridge` :
+5. Connectez votre IA. Pour Claude Code, lancez :
 
    ```powershell
-   claude mcp add --scope user fltune -- "$PWD\.venv\Scripts\fltune-mcp.exe"
+   claude mcp add --scope user fltune -- uvx fl-studio-mcp-tool
    ```
 
 Demandez ensuite : *« FL Studio est-il connecté ? »*

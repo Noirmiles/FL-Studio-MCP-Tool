@@ -2,8 +2,8 @@ import sys
 
 import pytest
 
-from app import midi_out
-from app.fl_client import FLClient
+from fltune import midi_out
+from fltune.fl_client import FLClient
 
 
 def test_pack_short_puts_status_in_the_low_byte():

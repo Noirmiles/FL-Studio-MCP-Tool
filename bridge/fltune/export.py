@@ -10,8 +10,8 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Optional
 
-from app.fl_client import FLClient
-from app.fl_menus import FLMenus, MenuError
+from fltune.fl_client import FLClient
+from fltune.fl_menus import FLMenus, MenuError
 
 FORMATS = {"wav": 16, "mp3": 70, "ogg": 123, "flac": 176, "m4a": 279}     # their switches, from the left
 # MIDI files come out empty unless FL first replaces the project's instruments, so never.

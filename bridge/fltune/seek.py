@@ -1,6 +1,6 @@
 """Turn a knob until the plugin shows a wanted value.
 
-For plugins without a calibrated curve (see app/curves.py): FL takes 0 to 1,
+For plugins without a calibrated curve (see fltune/curves.py): FL takes 0 to 1,
 and the only clue to what that means is the text the plugin displays. The
 knob goes from where it is towards the target in small steps, so the sound
 never jumps far past it, and then narrows down.
@@ -9,7 +9,7 @@ from __future__ import annotations
 
 from typing import Callable, NamedTuple, Optional
 
-from app.curves import parse_display
+from fltune.curves import parse_display
 
 FIRST_STEP, MAX_STEP = 0.01, 0.08   # of the knob's 0 to 1 range
 MAX_TURNS = 40

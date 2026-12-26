@@ -11,10 +11,10 @@ import anyio
 import pytest
 from mcp import Client, StdioServerParameters
 
-from app import mcp_server
-from app.fl_client import FLClient
-from app.plugin_adder import PluginAdder
-from app.plugin_library import PluginLibrary
+from fltune import mcp_server
+from fltune.fl_client import FLClient
+from fltune.plugin_adder import PluginAdder
+from fltune.plugin_library import PluginLibrary
 from tests.fake_fl_filesystem import FakeFLFilesystem
 from tests.fake_plugin_database import FakePicker, add_plugin
 from tests.fixtures.fake_fl_modules import install_fakes, uninstall_fakes
@@ -36,7 +36,7 @@ TOOLS = {
 @pytest.fixture
 def fl():
     install_fakes()
-    path = Path(__file__).parent.parent / "fl" / "device_fltune.py"
+    path = Path(__file__).parent.parent / "fltune" / "fl" / "device_fltune.py"
     spec = importlib.util.spec_from_file_location("device_fltune", path)
     mod = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(mod)
@@ -381,7 +381,7 @@ def test_analyze_wav_file_handles_silence(call, tmp_path):
 
 def test_capture_gives_up_when_no_sound_arrives(monkeypatch):
     import threading
-    from app.audio import capture
+    from fltune.audio import capture
     release = threading.Event()
     monkeypatch.setattr(capture, "capture_loopback", lambda duration_s: release.wait(10))
     with pytest.raises(mcp_server.ToolError, match="No sound"):
@@ -399,11 +399,11 @@ def test_search_mix_notes(call):
 
 def test_server_over_stdio_without_the_desktop_app(tmp_path):
     root = Path(__file__).parent.parent
-    check = ("import sys; from app import mcp_server; "
+    check = ("import sys; from fltune import mcp_server; "
              "assert 'PySide6' not in sys.modules; mcp_server.main()")
     params_ = StdioServerParameters(
         command=sys.executable, args=["-c", check], cwd=str(root),
-        env={**os.environ, "FLTUNE_BRIDGE_DIR": str(tmp_path / "missing")})
+        env={**os.environ, "FLTUNE_BRIDGE_DIR": str(tmp_path / "missing" / "FLTune Support")})
 
     async def go():
         async with Client(params_) as c:

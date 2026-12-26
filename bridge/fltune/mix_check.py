@@ -12,7 +12,7 @@ import threading
 import time
 from typing import Callable, Optional
 
-from app.fl_client import FLClientError, MixerState, Peaks
+from fltune.fl_client import FLClientError, MixerState, Peaks
 
 POLL_S = 0.05
 MAX_WATCH_S = 15 * 60

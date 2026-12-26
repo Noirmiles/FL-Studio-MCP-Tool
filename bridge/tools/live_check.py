@@ -20,7 +20,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 import anyio  # noqa: E402
 from mcp import Client  # noqa: E402
 
-from app.mcp_server import build_server  # noqa: E402
+from fltune.mcp_server import build_server  # noqa: E402
 
 EQ = "fruity parametric eq 2"
 

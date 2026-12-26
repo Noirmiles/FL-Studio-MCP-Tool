@@ -4,12 +4,12 @@ import sys
 
 import pytest
 
-from app import mcp_server
-from app.export import Exporter
-from app.fl_menus import FLMenus
-from app.playlist import Playlist
-from app.plugin_adder import PluginAdder
-from app.samples import SampleLibrary
+from fltune import mcp_server
+from fltune.export import Exporter
+from fltune.fl_menus import FLMenus
+from fltune.playlist import Playlist
+from fltune.plugin_adder import PluginAdder
+from fltune.samples import SampleLibrary
 from tests.fake_fl_windows import FakeWindows
 from tests.fake_plugin_database import FakePicker, add_plugin
 from tests.test_mcp_server import Caller, fl, mixer  # noqa: F401

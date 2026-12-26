@@ -25,10 +25,10 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Iterator, Optional
 
-from app.fl_client import FLClient, FLClientError
-from app.fl_files import AUDIO_CLIP, SAMPLER, sound_preset
-from app.plugin_library import FOLDERS, INSTRUMENT, Plugin
-from app.status import process_path
+from fltune.fl_client import FLClient, FLClientError
+from fltune.fl_files import AUDIO_CLIP, SAMPLER, sound_preset
+from fltune.plugin_library import FOLDERS, INSTRUMENT, Plugin
+from fltune.status import process_path
 
 _log = logging.getLogger(__name__)
 

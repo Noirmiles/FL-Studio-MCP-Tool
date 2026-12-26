@@ -13,10 +13,10 @@ from ctypes import wintypes
 from pathlib import Path
 from typing import Callable, NamedTuple, Optional
 
-from app import picture
-from app.fl_client import FLClient, FLClientError
-from app.piano_roll import RollWindow
-from app.status import process_command_line
+from fltune import picture
+from fltune.fl_client import FLClient, FLClientError
+from fltune.piano_roll import RollWindow
+from fltune.status import process_command_line
 
 LIMITER = "Fruity Limiter"
 

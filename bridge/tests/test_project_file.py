@@ -1,6 +1,6 @@
 import pytest
 
-from app import project_file
+from fltune import project_file
 from tests.fake_fl_windows import project_file as build
 
 

@@ -2,14 +2,14 @@ import logging
 
 import pytest
 
-from app import error_log
+from fltune import error_log
 
 
 @pytest.fixture
 def log(tmp_path):
     error_log.start(tmp_path)
     yield tmp_path
-    logger = logging.getLogger("app")
+    logger = logging.getLogger("fltune")
     for handler in list(logger.handlers):
         logger.removeHandler(handler)
         handler.close()
@@ -43,7 +43,7 @@ def test_names_and_long_values_stay_out(log, monkeypatch):
 
 
 def test_no_folder_means_no_log_and_no_error(tmp_path):
-    before = list(logging.getLogger("app").handlers)
+    before = list(logging.getLogger("fltune").handlers)
     error_log.start(tmp_path / "missing")
-    assert logging.getLogger("app").handlers == before
+    assert logging.getLogger("fltune").handlers == before
     assert "the log is empty" in error_log.report(tmp_path / "missing")

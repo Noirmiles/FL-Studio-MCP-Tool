@@ -4,8 +4,8 @@ import tkinter as tk
 
 import pytest
 
-from app import status, status_window
-from app.status import BAD, OK, WAIT, Check
+from fltune import status, status_window
+from fltune.status import BAD, OK, WAIT, Check
 
 
 class FakeChecker:
@@ -108,7 +108,7 @@ def test_every_action_is_handled():
 
 
 def test_plugin_list_sorts_by_job_and_rescans(root, tmp_path):
-    from app.plugin_library import PluginLibrary
+    from fltune.plugin_library import PluginLibrary
     from tests.fake_plugin_database import add_plugin
     add_plugin(tmp_path, "RX 12 De-click", vendor="iZotope")
     add_plugin(tmp_path, "Sytrus", kind="Generators", folder="Fruity")

@@ -3,7 +3,7 @@
 FL Studio's scripts can't see clips. Two things together can:
 
 - The saved project file has every clip, with its pattern and exact length
-  (app/project_file.py). It may be older than what is on screen.
+  (fltune/project_file.py). It may be older than what is on screen.
 - Moving the mouse over the playlist makes FL's hint bar say where the pointer
   is and, on a clip, where that starts and how long it is. Those moves are
   posted to the playlist's window, so the real mouse is left alone.
@@ -21,10 +21,10 @@ from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Callable, Iterable, Optional
 
-from app import project_file
-from app.fl_client import FLClient, SongState
-from app.fl_menus import Child, FLMenus, FLWindow, MenuError
-from app.project_file import AUTOMATION, Clip, Project, ProjectFileError  # noqa: F401
+from fltune import project_file
+from fltune.fl_client import FLClient, SongState
+from fltune.fl_menus import Child, FLMenus, FLWindow, MenuError
+from fltune.project_file import AUTOMATION, Clip, Project, ProjectFileError  # noqa: F401
 
 MAX_BAR = 5000
 MAX_SCAN_S = 45.0

@@ -11,10 +11,10 @@ $entry = Join-Path $PSScriptRoot "status_app.py"
 $work = Join-Path $bridge "build\status-app"
 & $Python -m PyInstaller --noconfirm --clean --onefile --windowed --log-level WARN `
     --name "FL-Tune-Support" --paths $bridge `
-    --icon (Join-Path $bridge "app\data\fltune.ico") `
-    --add-data "$(Join-Path $bridge 'fl\device_fltune.py');fl" `
-    --add-data "$(Join-Path $bridge 'app\data\fltune.ico');app\data" `
-    --add-data "$(Join-Path $bridge 'app\data\plugin_jobs.json');app\data" `
+    --icon (Join-Path $bridge "fltune\data\fltune.ico") `
+    --add-data "$(Join-Path $bridge 'fltune\fl\device_fltune.py');fltune\fl" `
+    --add-data "$(Join-Path $bridge 'fltune\data\fltune.ico');fltune\data" `
+    --add-data "$(Join-Path $bridge 'fltune\data\plugin_jobs.json');fltune\data" `
     --distpath (Join-Path $bridge "dist") --workpath $work --specpath $work $entry
 if ($LASTEXITCODE -ne 0) { throw "The build failed (see above)." }
 Get-Item (Join-Path $bridge "dist\FL-Tune-Support.exe") | Select-Object FullName, Length

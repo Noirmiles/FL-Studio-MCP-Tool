@@ -5,10 +5,10 @@ import sys
 
 import pytest
 
-from app import mcp_server
-from app.fl_client import FLClient, FLClientError, undo_steps
-from app.fl_menus import FLMenus
-from app.playlist import Playlist
+from fltune import mcp_server
+from fltune.fl_client import FLClient, FLClientError, undo_steps
+from fltune.fl_menus import FLMenus
+from fltune.playlist import Playlist
 from tests.fake_fl_windows import BAR, FakeWindows, project_file
 from tests.test_mcp_server import Caller, fl, mixer  # noqa: F401
 

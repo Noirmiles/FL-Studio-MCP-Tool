@@ -25,13 +25,13 @@ from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Optional
 
-from app.sysex_link import SysExLink
+from fltune.sysex_link import SysExLink
 
 _log = logging.getLogger(__name__)
 
 
 def _get_midi():
-    from app import midi_out
+    from fltune import midi_out
     return midi_out
 
 
@@ -634,7 +634,7 @@ class FLClient:
         except (TypeError, ValueError):
             return track
 
-    # --- adding plugins (see app/plugin_adder.py) ------------------------
+    # --- adding plugins (see fltune/plugin_adder.py) ------------------------
 
     def get_all_plugins(self) -> list[LoadedEffect]:
         """Every effect on every mixer track."""
@@ -695,7 +695,7 @@ class FLClient:
         return self._write({"op": "mute_channel", "channel": int(channel), "on": 1 if on else 0,
                             "expect_name": expect_name})
 
-    # --- menus and the playlist (see app/fl_menus.py and app/playlist.py) -
+    # --- menus and the playlist (see fltune/fl_menus.py and fltune/playlist.py) -
 
     def focus_plugin(self, track: int, slot: int, expect_plugin: str) -> None:
         self._request({"op": "focus_plugin", "track": int(track), "slot": int(slot),

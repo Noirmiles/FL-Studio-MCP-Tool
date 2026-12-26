@@ -40,7 +40,7 @@ MCP ist der Standard, mit dem KI-Apps andere Programme nutzen. Dieser Server ver
 
 - Windows (getestet unter Windows 11)
 - [FL Studio](https://www.image-line.com/fl-studio-download/) (getestet mit 2026 und 21.2.3)
-- [Python](https://www.python.org/downloads/latest/python3.13/) 3.11, 3.12 oder 3.13. Bei der Installation **Add python.exe to PATH** aktivieren
+- uv (kostenlos): in PowerShell `winget install --id=astral-sh.uv -e`. Öffne danach ein neues PowerShell-Fenster
 - [loopMIDI](https://www.tobias-erichsen.de/software/loopmidi.html) (kostenlos)
 - Eine KI-App, die lokale MCP-Server unterstützt: [ChatGPT](https://chatgpt.com/download), [Claude](https://claude.com/download), [Claude Code](https://code.claude.com/docs/en/setup) oder ein anderes LLM
 
@@ -50,17 +50,21 @@ Die [Schritt-für-Schritt-Anleitung](../setup.md) (auf Englisch) enthält Bilder
 
 1. Installiere die Software oben und öffne FL Studio einmal.
 2. Gib in loopMIDI `FLTune-Midi` ein und klicke auf **+**. Lass loopMIDI geöffnet.
-3. [Lade das Projekt herunter](https://github.com/Noirmiles/FL-Studio-MCP-Tool/archive/refs/heads/main.zip), entpacke es in einen festen Ordner, öffne PowerShell im Ordner `bridge` und führe aus:
+3. Öffne PowerShell und führe diese zwei Befehle nacheinander aus:
 
    ```powershell
-   powershell -ExecutionPolicy Bypass -File .\install.ps1
+   uv tool install fl-studio-mcp-tool
+   ```
+
+   ```powershell
+   uvx fl-studio-mcp-tool setup
    ```
 
 4. Starte FL Studio neu, öffne **Options > MIDI settings**, wähle den Eingang `FLTune-Midi`, schalte **Enable** ein und wähle bei **Controller type** den Eintrag **FLTune Support**. FL Studio 21 braucht [einen weiteren Schritt](../setup.md#extra-step-for-fl-studio-21).
-5. Verbinde deine KI. Für Claude Code führe im selben Ordner `bridge` aus:
+5. Verbinde deine KI. Für Claude Code führe aus:
 
    ```powershell
-   claude mcp add --scope user fltune -- "$PWD\.venv\Scripts\fltune-mcp.exe"
+   claude mcp add --scope user fltune -- uvx fl-studio-mcp-tool
    ```
 
 Frag dann: *„Ist FL Studio verbunden?“*

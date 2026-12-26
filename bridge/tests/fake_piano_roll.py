@@ -4,7 +4,7 @@ import sys
 import types
 from pathlib import Path
 
-from app.piano_roll import SCRIPT_NAME, RollWindow
+from fltune.piano_roll import SCRIPT_NAME, RollWindow
 
 FL21, FL2026 = "21", "2026"
 

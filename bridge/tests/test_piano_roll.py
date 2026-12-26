@@ -6,9 +6,9 @@ from pathlib import Path
 
 import pytest
 
-from app import mcp_server
-from app.fl_client import FLClient
-from app.piano_roll import (
+from fltune import mcp_server
+from fltune.fl_client import FLClient
+from fltune.piano_roll import (
     MAX_NOTES, SCRIPT_NAME, Note, PianoRoll, PianoRollError, parse_reply, pitch_name, pitch_number,
 )
 from tests.fake_fl_filesystem import FakeFLFilesystem
@@ -20,7 +20,7 @@ from tests.test_mcp_server import Caller
 @pytest.fixture(params=[FL21, FL2026])
 def roll(request, tmp_path, monkeypatch):
     install_fakes()
-    path = Path(__file__).parent.parent / "fl" / "device_fltune.py"
+    path = Path(__file__).parent.parent / "fltune" / "fl" / "device_fltune.py"
     spec = importlib.util.spec_from_file_location("device_fltune", path)
     fl = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(fl)

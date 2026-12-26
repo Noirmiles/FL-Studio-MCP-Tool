@@ -17,7 +17,7 @@ from tests.fixtures.fake_fl_modules import install_fakes, uninstall_fakes
 def fl():
     install_fakes()
     sys.modules.pop("device_fltune", None)
-    p = Path(__file__).parent.parent / "fl" / "device_fltune.py"
+    p = Path(__file__).parent.parent / "fltune" / "fl" / "device_fltune.py"
     spec = importlib.util.spec_from_file_location("device_fltune", p)
     mod = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(mod)
@@ -331,7 +331,7 @@ def test_dispatch_set_params_rejects_bad_writes_list(fl, writes):
 
 def test_set_params_end_to_end_through_client(fl, tmp_path):
     """FLClient.set_params against the real script dispatch over file IPC."""
-    from app.fl_client import FLClient
+    from fltune.fl_client import FLClient
     from tests.fake_fl_filesystem import FakeFLFilesystem
 
     with FakeFLFilesystem(tmp_path, fl._dispatch):

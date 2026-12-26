@@ -3,9 +3,9 @@ with its hint bar, the channel rack, an effect's window, and their menus."""
 import struct
 import sys
 
-from app.fl_files import Point, curve_file, read_curve
-from app.fl_menus import Child, FLWindow
-from app.picture import Picture
+from fltune.fl_files import Point, curve_file, read_curve
+from fltune.fl_menus import Child, FLWindow
+from fltune.picture import Picture
 from tests.fake_plugin_database import add_channel
 
 BAR, LEFT, TOP, ROW = 384, 279, 69, 56

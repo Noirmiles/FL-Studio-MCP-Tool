@@ -1,7 +1,7 @@
 import pytest
 
-from app.fl_client import FLClientError, MixerState, Peaks, TrackInfo
-from app.mix_check import LevelWatch, check
+from fltune.fl_client import FLClientError, MixerState, Peaks, TrackInfo
+from fltune.mix_check import LevelWatch, check
 
 
 def state(*names, soloed=()):

@@ -4,9 +4,9 @@ import os
 
 import pytest
 
-from app import plugin_library
-from app.mix_notes import DATA_DIR
-from app.plugin_library import EFFECT, INSTRUMENT, PluginLibrary, engineer_gear, engineers_using, jobs_for
+from fltune import plugin_library
+from fltune.mix_notes import DATA_DIR
+from fltune.plugin_library import EFFECT, INSTRUMENT, PluginLibrary, engineer_gear, engineers_using, jobs_for
 from tests.fake_plugin_database import add_plugin
 
 
