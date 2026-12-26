@@ -1,0 +1,12 @@
+{
+  "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
+  "name": "io.github.Noirmiles/fl-studio-mcp-tool",
+  "title": "FL Studio MCP Tool",
+  "description": "Control FL Studio on Windows: mixer, plugins, playlist, piano roll, samples, automation and export.",
+  "repository": {
+    "url": "https://github.com/Noirmiles/FL-Studio-MCP-Tool",
+    "source": "github"
+  },
+  "version": "0.1.4",
+  "websiteUrl": "https://github.com/Noirmiles/FL-Studio-MCP-Tool#readme"
+}
