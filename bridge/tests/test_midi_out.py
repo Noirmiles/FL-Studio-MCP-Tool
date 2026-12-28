@@ -2,7 +2,7 @@ import sys
 
 import pytest
 
-from fltune import midi_out
+from fltune import fl_client, midi_out
 from fltune.fl_client import FLClient
 
 
@@ -35,8 +35,9 @@ class _Port:
 
 def test_wake_recovers_when_loopmidi_starts_later(tmp_path, monkeypatch):
     ports, port = [], _Port()
-    monkeypatch.setattr(midi_out, "get_output_names", lambda: list(ports))
-    monkeypatch.setattr(midi_out, "open_output", lambda name: port)
+    midi = fl_client._get_midi()        # the Mac has its own
+    monkeypatch.setattr(midi, "get_output_names", lambda: list(ports))
+    monkeypatch.setattr(midi, "open_output", lambda name: port)
     client = FLClient(bridge_dir=tmp_path)
     client._send_wake("a")
     assert client.ensure_wake() is False

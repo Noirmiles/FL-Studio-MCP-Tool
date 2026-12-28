@@ -28,10 +28,13 @@ def pytest_collection_modifyitems(items):
 
 
 @pytest.fixture(autouse=True)
-def no_real_midi(monkeypatch):
-    from fltune import midi_out
-    monkeypatch.setattr(midi_out, "get_output_names", lambda: [])
-    monkeypatch.setattr(midi_out, "get_input_names", lambda: [])
+def no_real_midi(monkeypatch, request):
+    if request.node.originalname == "test_real_coremidi":
+        return
+    from fltune import fl_client
+    midi = fl_client._get_midi()        # the Mac has its own
+    monkeypatch.setattr(midi, "get_output_names", lambda: [])
+    monkeypatch.setattr(midi, "get_input_names", lambda: [])
 
 
 @pytest.fixture(autouse=True)
