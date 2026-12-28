@@ -6,6 +6,7 @@ loopMIDI does on Windows.
 from __future__ import annotations
 
 import ctypes
+import itertools
 import platform
 import struct
 import threading
@@ -141,23 +142,37 @@ class Collector:
             self._on_sysex(message)
 
 
+# macOS may still deliver a message while a port is being closed. So it always gets this one
+# function, which is never cleaned up, and the port's number to say who the message is for.
+_listening: dict[int, Collector] = {}
+_numbers = itertools.count(1)
+
+
+@_READ
+def _receive(packets, number, _source) -> None:
+    collector = _listening.get(number)
+    if collector is not None:
+        for message in unpack(packets):
+            collector.add(message)
+
+
 class MidiIn:
     """Calls `on_sysex(bytes)` on one of macOS' threads for each complete SysEx message."""
 
     def __init__(self, source: int, on_sysex: Callable[[bytes], None]) -> None:
         cf, self._cm, client = _frameworks()
-        collector = Collector(on_sysex)
-
-        def read(packets, _port, _source) -> None:
-            for message in unpack(packets):
-                collector.add(message)
-        self._read = _READ(read)        # must live as long as the port
-        self._port = _REF()
-        _check(self._cm.MIDIInputPortCreate(client, cf_text(cf, "in"), self._read, None, ctypes.byref(self._port)),
-               "MIDIInputPortCreate")
-        _check(self._cm.MIDIPortConnectSource(self._port, source, None), "MIDIPortConnectSource")
+        self._number, self._port = next(_numbers), _REF()
+        _check(self._cm.MIDIInputPortCreate(client, cf_text(cf, "in"), _receive, self._number,
+                                            ctypes.byref(self._port)), "MIDIInputPortCreate")
+        _listening[self._number] = Collector(on_sysex)
+        try:
+            _check(self._cm.MIDIPortConnectSource(self._port, source, None), "MIDIPortConnectSource")
+        except OSError:
+            self.close()
+            raise
 
     def close(self) -> None:
+        _listening.pop(self._number, None)
         if self._port is not None:
             self._cm.MIDIPortDispose(self._port)
             self._port = None

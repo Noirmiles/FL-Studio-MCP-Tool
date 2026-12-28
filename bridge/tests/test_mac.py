@@ -100,6 +100,22 @@ def test_sysex_in_pieces():
     assert got == [b"\xf0\x7dabcde\xf7", b"\xf0\x7dz\xf7"]
 
 
+def test_a_message_that_arrives_after_closing_is_dropped():
+    got = []
+    buffer = ctypes.create_string_buffer(midi_mac.pack(b"\xf0\x7dab\xf7"))
+    midi_mac._listening[-1] = midi_mac.Collector(got.append)
+    midi_mac._receive(ctypes.addressof(buffer), -1 % 2 ** 64, None)
+    assert got == []                    # another port's number
+    midi_mac._listening[7] = midi_mac._listening.pop(-1)
+    midi_mac._receive(ctypes.addressof(buffer), 7, None)
+    del midi_mac._listening[7]
+    midi_mac._receive(ctypes.addressof(buffer), 7, None)
+    assert got == [b"\xf0\x7dab\xf7"]
+
+
+_KEPT = []      # macOS may call these until the program ends
+
+
 @pytest.mark.skipif(sys.platform != "darwin", reason="needs macOS")
 def test_real_coremidi():
     """Through macOS itself, with a port of our own in place of the IAC Driver's."""
@@ -107,6 +123,7 @@ def test_real_coremidi():
     got, sent = [], []
     collector = midi_mac.Collector(got.append)
     read = midi_mac._READ(lambda packets, a, b: [collector.add(m) for m in midi_mac.unpack(packets)] and None)
+    _KEPT.append(read)
     destination, source = ctypes.c_uint32(), ctypes.c_uint32()
     name = midi_mac.cf_text(cf, "FLTune-Midi test")
     cm.MIDIDestinationCreate.argtypes = [ctypes.c_uint32, ctypes.c_void_p, midi_mac._READ, ctypes.c_void_p, ctypes.c_void_p]
@@ -132,5 +149,8 @@ def test_real_coremidi():
     assert cm.MIDIReceived(source, midi_mac.pack(message)) == 0
     assert wait(lambda: sent == [message])
     port.close()
+    cm.MIDIEndpointDispose.argtypes = [ctypes.c_uint32]
+    assert cm.MIDIEndpointDispose(source) == 0 and cm.MIDIEndpointDispose(destination) == 0
+    assert wait(lambda: "FLTune-Midi test" not in midi_mac.get_output_names())      # or later tests would use it
     with pytest.raises(OSError):
         midi_mac.open_output("nothing")
