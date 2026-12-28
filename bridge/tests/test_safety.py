@@ -94,6 +94,17 @@ def test_param_batch_is_logged_with_before_values_and_undone(safety):
     assert len(safety.log) == 0
 
 
+def test_undo_of_a_switch_that_reads_backwards(safety, monkeypatch):
+    plugins = sys.modules["plugins"]        # Fruity Scratcher's Mute
+    write = type(plugins).setParamValue
+    monkeypatch.setattr(type(plugins), "setParamValue", lambda self, value, *at: write(self, 1.0 - value, *at))
+    plugins.setParamValue(0.0, 0, 3, 0)
+    assert plugins.getParamValue(0, 3, 0) == 1.0
+    safety.set_params([(0, 1.0)], track=3, slot=0)
+    assert plugins.getParamValue(0, 3, 0) == 0.0
+    assert safety.undo_last().ok and plugins.getParamValue(0, 3, 0) == 1.0
+
+
 def test_undo_is_not_itself_logged(safety):
     safety.set_params([(1, 0.25)], track=3, slot=0)
     safety.undo_last()

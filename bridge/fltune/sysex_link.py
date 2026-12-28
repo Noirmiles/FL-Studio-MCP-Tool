@@ -62,23 +62,31 @@ class SysExLink:
             self._in.close()
             raise
 
-    def request(self, msg_id: str, text: str, timeout_s: float) -> Optional[str]:
-        """The reply's text, or None if it didn't all arrive in time."""
+    def request(self, msg_id: str, text: str, timeout_s: float,
+                again_s: Optional[float] = None) -> Optional[str]:
+        """The reply's text, or None if it didn't all arrive in time. With `again_s`,
+        the same message is sent again after that long without a reply, then after twice
+        as long, and so on, so a busy FL Studio isn't flooded."""
         with self._lock:
             while not self._inbox.empty():      # late replies to earlier requests
                 self._inbox.get_nowait()
-            for message in encode(REQUEST, msg_id, text):
-                self._out.send_long(message)
+            messages = encode(REQUEST, msg_id, text)
             parts: dict[int, str] = {}
-            deadline = time.monotonic() + timeout_s
+            now = time.monotonic()
+            deadline, send_at = now + timeout_s, now
             while True:
-                left = deadline - time.monotonic()
-                if left <= 0:
+                now = time.monotonic()
+                if now >= deadline:
                     return None
+                if now >= send_at:
+                    for message in messages:
+                        self._out.send_long(message)
+                    send_at = now + again_s if again_s else deadline
+                    again_s = again_s and again_s * 2
                 try:
-                    got = decode(self._inbox.get(timeout=left))
+                    got = decode(self._inbox.get(timeout=max(0.001, min(deadline, send_at) - now)))
                 except queue.Empty:
-                    return None
+                    continue
                 if got is None or got[0] != REPLY or got[1] != msg_id:
                     continue
                 _, _, index, total, part = got

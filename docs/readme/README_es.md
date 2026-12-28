@@ -38,7 +38,7 @@ MCP es la forma estándar en que las aplicaciones de IA usan otros programas. Es
 
 ## Software necesario
 
-- Windows (probado en Windows 11)
+- Windows (probado en Windows 11) o un Mac. macOS es nuevo y aún no se ha probado con FL Studio
 - [FL Studio](https://www.image-line.com/fl-studio-download/) (probado en 2026 y 21.2.3)
 - uv (gratis): en PowerShell, `winget install --id=astral-sh.uv -e`. Después abre una ventana nueva de PowerShell
 - [loopMIDI](https://www.tobias-erichsen.de/software/loopmidi.html) (gratis)
@@ -71,9 +71,15 @@ Después pregunta: *"¿Está conectado FL Studio?"*
 
 **Guarda tu proyecto antes de dejar que una IA lo cambie.**
 
+## Importa tu investigación
+
+Tu IA también puede buscar en tus propias notas de mezcla. Abre **FL Tune Support**, pulsa **Your research** y luego **Import a folder...**. Lee archivos `.md`, `.txt`, `.csv`, `.html` y `.docx`. Tus notas se quedan en tu PC; solo las partes que encuentra una búsqueda van a tu aplicación de IA. ¿Aún no tienes notas? **Copy template for AI** copia una [plantilla](../research-template.md) que cualquier IA puede rellenar. Tu IA elige primero los plugins que recomiendan tus notas.
+
+<img src="../assets/show-research.jpg" alt="La IA añade una reverb a la voz con los valores de tus notas" width="800">
+
 ## Límites
 
-- No puede grabar ni separar en stems una canción terminada.
+- No puede separar en stems una canción terminada.
 - Hz, dB, ms y % funcionan en los plugins que muestran un número.
 - Solo se ha probado con Claude Code. ChatGPT en el navegador aún no puede conectarse. ChatGPT de escritorio y otras aplicaciones deberían funcionar, pero aún no se han probado.
 - El análisis graba todo lo que suena en la salida predeterminada de Windows durante 4 a 16 segundos, lo mide en tu PC y borra la grabación.

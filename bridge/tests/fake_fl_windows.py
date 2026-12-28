@@ -2,6 +2,7 @@
 with its hint bar, the channel rack, an effect's window, and their menus."""
 import struct
 import sys
+from contextlib import contextmanager
 
 from fltune.fl_files import Point, curve_file, read_curve
 from fltune.fl_menus import Child, FLWindow
@@ -9,7 +10,8 @@ from fltune.picture import Picture
 from tests.fake_plugin_database import add_channel
 
 BAR, LEFT, TOP, ROW = 384, 279, 69, 56
-FORM, CORNER, RACK, BUTTONS, LIMITER, PANEL, MAIN_MENU, RACK_TITLE, EDITOR, CURVE, STRIP, EXPORT = range(1, 13)
+FORM, CORNER, RACK, BUTTONS, LIMITER, PANEL, MAIN_MENU, RACK_TITLE, EDITOR, CURVE, STRIP, EXPORT, PLUGIN_TITLE, OWN_MENU = range(1, 15)
+QUESTION = 50
 MENU_ROWS = 24
 
 
@@ -41,7 +43,8 @@ def project_file(clips, channels=("Kick", "Clap"), patterns=()) -> bytes:
 class FakeWindows(FLWindow):
     def __init__(self, clips=(), title="FL Studio 21"):
         self.clips = list(clips)            # (track, start, length, pattern)
-        self.title = title
+        self.caption = title
+        self.boxes, self.answers = [], []   # titles of FL's own boxes, and the buttons pressed
         self.source = None                  # the clip that was clicked last
         self.tool = "brush"
         self.muted = []                     # clips
@@ -57,6 +60,13 @@ class FakeWindows(FLWindow):
         self.remembered = {(16, 134)}       # which are on; FL keeps them
         self.exported = []
         self.ignore = False                 # FL doesn't react to menus
+        self.mouse, self.hovers = None, 0   # the user's, resting on the playlist
+        self.stuck_on = self.off = None     # the control the user's mouse rests on, if FL only tells about that
+        self.saving = 0                     # hints FL uses to tell about its backup
+        self.wrong = range(0)               # which hints are about something else
+        self.pops_open = self.submenu = False   # it also opens a submenu of Tools
+        self.in_front = ""                  # title of the plugin window in front
+        self.own_menu = False               # that plugin has a menu of its own
         self._measure()
 
     # --- the project ---
@@ -77,7 +87,7 @@ class FakeWindows(FLWindow):
         self._measure()
         sys.modules["general"].did(back)
 
-    def project_title(self): return self.title
+    def project_title(self): return self.caption
     def command_line(self): return ""
 
     # --- windows ---
@@ -87,9 +97,10 @@ class FakeWindows(FLWindow):
                 Child(CORNER, "TWPControl", "", 200, 130, 100 + LEFT, 100 + TOP),
                 Child(RACK, "TStepSeqForm", "Channel rack", 0, 0, 800, 300),
                 Child(BUTTONS, "TVectorPanel", "", 0, 50, 800, 300),
-                Child(LIMITER, "TPluginForm", "Fruity Limiter (Insert 2)", 0, 0, 640, 350),
+                Child(LIMITER, "TPluginForm", self.in_front or "Fruity Limiter (Insert 2)", 0, 0, 640, 350),
                 Child(PANEL, "TWPControlForm", "", 0, 50, 626, 350)]
-        all_ += [Child(MAIN_MENU, "TNewMenu", "", 0, 0, 293, 33)]
+        own = [Child(OWN_MENU, "TNewMenu", "", 300, 10, 539, 49)] if self.own_menu else []
+        all_ += [*own, Child(MAIN_MENU, "TNewMenu", "", 0, 0, 293, 33)]
         rack = sys.modules["channels"]
         if rack.window is not None:
             title = rack.getChannelName(rack.window)
@@ -98,7 +109,7 @@ class FakeWindows(FLWindow):
                            Child(STRIP, "TWPControl", "", 16, 323, 560, 342)], EXPORT: []}
         if parent in inside:
             return inside[parent]
-        inside = {None: all_, FORM: [all_[1]], RACK: [all_[3], Child(RACK_TITLE, "TNewCaption", "Channel rack", 0, 0, 800, 26)], LIMITER: [all_[5]]}
+        inside = {None: all_, FORM: [all_[1]], RACK: [all_[3], Child(RACK_TITLE, "TNewCaption", "Channel rack", 0, 0, 800, 26)], LIMITER: [*own, all_[5], Child(PLUGIN_TITLE, "TNewCaption", "", 0, 0, 640, 23)]}
         return inside[parent]
 
     def _at(self, x, y):
@@ -113,7 +124,32 @@ class FakeWindows(FLWindow):
         track, tick = self._at(x, y)
         return next((c for c in self.clips if c[0] == track and c[1] <= tick < c[1] + c[2]), None)
 
+    def pointer(self, hwnd): return self.mouse
+
+    def under_mouse(self): return self.stuck_on
+
+    @contextmanager
+    def without_mouse(self, hwnd):
+        self.off = hwnd
+        try:
+            yield
+        finally:
+            self.off = None
+
     def hover(self, hwnd, x, y):
+        self.hovers += 1
+        if self.stuck_on and self.off != self.stuck_on:
+            sys.modules["ui"].hint = "Output min level: 0%"
+            return
+        if self.mouse and self.hovers % 3:      # Windows told FL about the mouse once more
+            x, y = self.mouse
+        if self.hovers > 20 and self.saving:
+            self.saving -= 1
+            sys.modules["ui"].hint = "Saving FX track %d of 127" % self.saving
+            return
+        if self.hovers in self.wrong:
+            sys.modules["ui"].hint = "Track 13"
+            return
         track, tick = self._at(x, y)
         clip = self._under(x, y) if x >= LEFT else None
         at = clip[1] if clip else tick
@@ -128,6 +164,10 @@ class FakeWindows(FLWindow):
         if hwnd in (MAIN_MENU, RACK_TITLE, STRIP):
             self.menu, self.picked, self.at_row = {MAIN_MENU: "tools" if x > 100 else "file", RACK_TITLE: "filter",
                                                    STRIP: "curve"}[hwnd], [], 0
+            return
+        if hwnd == PLUGIN_TITLE:
+            assert x < 20, "only the arrow opens the menu"
+            self.menu, self.picked = "effect", []
             return
         if hwnd == BUTTONS:
             row = (y - 11) // 31
@@ -186,6 +226,8 @@ class FakeWindows(FLWindow):
         if hwnd == FORM:
             self.change([c for c in self.clips if c != self._under(x, y)])
         else:
+            if hwnd == BUTTONS:
+                self.drag(hwnd, x, x, y)        # selects the channel too
             self.menu, self.picked = {BUTTONS: "channel", PANEL: "sidechain"}[hwnd], []
 
     # --- menus ---
@@ -194,12 +236,20 @@ class FakeWindows(FLWindow):
         ui = sys.modules["ui"]
         if ui.menu:
             ui.menu, self.picked = False, []
-            self.menu = "playlist" if ui.focused == 2 else "effect"
+            self.menu = "playlist" if ui.focused == 2 else "its own" if self.own_menu else "effect"
         return self.menu is not None
+
+    def menus_open(self):
+        if self.menu == "tools" and self.pops_open:
+            self.pops_open, self.submenu = False, True
+        return self.menu_open() + self.submenu
 
     def press_menu(self, *keys):
         for key in keys:
-            if key == self.ESCAPE:
+            if self.submenu:
+                assert key == self.ESCAPE, "this key goes to the wrong menu"
+                self.submenu = False
+            elif key == self.ESCAPE:
                 self.menu = None
             elif self.menu in ("tools", "curve", "file"):
                 getattr(self, "_" + self.menu)(key)
@@ -220,7 +270,7 @@ class FakeWindows(FLWindow):
         def restore():
             rack.names[:] = names
         if menu == "effect":
-            assert keys == [self.DOWN, self.DOWN]
+            assert keys == [self.HOME, self.DOWN]
             self.asking = self._delete_effect
         elif menu == "sidechain":
             assert keys[0] == self.HOME
@@ -260,7 +310,9 @@ class FakeWindows(FLWindow):
         return Picture(width, len(light), b"".join(light))
 
     def _tools(self, key):
-        if key == self.UP:
+        if key == self.HOME:
+            self.at_row = 1
+        elif key == self.UP:
             self.at_row = MENU_ROWS + 5 if self.at_row < 2 else self.at_row - 1
         elif key == self.RIGHT:
             assert self.at_row == MENU_ROWS - 1, "this isn't Last tweaked"
@@ -303,7 +355,20 @@ class FakeWindows(FLWindow):
         shown = self.export if kind == "TWAVRenderForm" else self.asked if kind == "TMsgForm" else None
         return EXPORT if shown else None
 
-    def close_form(self, hwnd): self.export = None
+    def close_form(self, hwnd):
+        if hwnd == QUESTION:
+            self.boxes.pop(0)
+        else:
+            self.export = None
+
+    def title(self, hwnd): return self.boxes[0] if self.boxes and hwnd == QUESTION else ""
+    def question(self, title=""): return QUESTION if self.boxes and title in ("", self.boxes[0]) else None
+
+    def press_button(self, hwnd, number, count):
+        assert hwnd == QUESTION and count == 5
+        self.answers.append(number)
+        self.boxes.pop(0)
+        return True
 
     def picture(self, hwnd):
         data = bytearray(433 * 611 * 4)

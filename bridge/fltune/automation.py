@@ -50,11 +50,13 @@ class Automation:
             file = Path(folder) / "curve.fnv"
             file.write_bytes(curve_file(points))
             self._state(channel, "O", file)
-            self._menus.wait(0.3)       # FL reads it after the dialog closes
-        now = self.read(channel)
-        if len(now) != len(points) or any(abs(a.beat - b.beat) > 0.02 or abs(a.value - b.value) > 0.002
-                                          for a, b in zip(now, points)):
-            raise MenuError("FL Studio didn't take the automation curve. The clip may still have its old one.")
+            for wait in (0.05, 0.5):    # FL reads it after the dialog closes
+                self._menus.wait(wait)
+                now = self.read(channel)
+                if len(now) == len(points) and all(abs(a.beat - b.beat) <= 0.02 and abs(a.value - b.value) <= 0.002
+                                                   for a, b in zip(now, points)):
+                    return
+        raise MenuError("FL Studio didn't take the automation curve. The clip may still have its old one.")
 
     def read(self, channel: int) -> list[Point]:
         with tempfile.TemporaryDirectory(prefix="fltune-") as folder:
@@ -87,12 +89,18 @@ class Automation:
         try:
             if not menus.until(ready, 3):
                 raise MenuError(f"The automation window of channel {channel + 1} couldn't be opened. Nothing was changed.")
-            menus.wait(0.2)
-            window.click(found[0].handle, *self._BUTTON)
-            if not menus.until(window.menu_open, 3):
+            for wait in (0.05, 0.3, 0.6):       # the window may need a moment before it takes a click
+                menus.wait(wait)
+                window.click(found[0].handle, *self._BUTTON)
+                if menus.until(window.menu_open, 1):
+                    break
+            else:
                 raise MenuError("The menu of the automation curve didn't open. Nothing was changed.")
-            menus.wait(0.2)
-            window.menu_keys(ord(letter))
+            for wait in (0.05, 0.3):
+                menus.wait(wait)
+                window.menu_keys(ord(letter))
+                if menus.until(lambda: window.file_dialog() or not window.menu_open(), 0.5):
+                    break
             menus.fill_dialog(file)
         finally:
             self._client.close_editor(channel)

@@ -220,3 +220,37 @@ def test_sysex_round_trip(size):
     got = [sysex_link.decode(m) for m in sysex_link.encode(2, "abcdefgh", text)]
     assert "".join(g[4] for g in got) == text
     assert [g[2] for g in got] == list(range(len(got))) and got[0][3] == len(got)
+
+
+@pytest.mark.parametrize("lost", ["request", "reply"])
+def test_a_lost_message_is_repeated_but_the_change_is_made_once(sysex, monkeypatch, lost):
+    monkeypatch.setattr(fl_client, "_ASK_AGAIN_S", 0.05)
+    before = sysex.get_all_tracks()[1].volume
+    mixer, device, link = sys.modules["mixer"], sys.modules["device"], sysex._link
+    made, set_volume = [], mixer.setTrackVolume
+    monkeypatch.setattr(mixer, "setTrackVolume", lambda *a: (made.append(a), set_volume(*a)))
+    place, name = (link._out, "send_long") if lost == "request" else (device, "on_send")
+    real, left = getattr(place, name), [1]
+
+    def lossy(message):
+        # The loopback carries both directions; lose only the first of the wanted kind.
+        kind = sysex_link.REQUEST if lost == "request" else sysex_link.REPLY
+        if left and message[4] == kind:
+            left.pop()
+            return None
+        return real(message)
+    monkeypatch.setattr(place, name, lossy)
+    answer = sysex.set_track_volume(1, 0.25)
+    assert not left and len(made) == 1 and mixer._track_volume[1] == 0.25
+    assert answer.before == before       # so undo still goes back to the right place
+
+
+def test_an_older_script_is_not_sent_a_change_twice(sysex, monkeypatch):
+    monkeypatch.setattr(fl_client, "_ASK_AGAIN_S", 0.05)
+    sysex.get_tempo()
+    sysex._answers_once = False
+    sent = []
+    monkeypatch.setattr(sysex._link._out, "send_long", lambda m: sent.append(m))
+    with pytest.raises(fl_client.FLClientError, match="may still have been made"):
+        sysex.set_track_volume(1, 0.25)
+    assert len(sent) == 1

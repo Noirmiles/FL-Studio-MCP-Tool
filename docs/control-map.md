@@ -3,22 +3,22 @@
 What FL Studio can do, and how much of it this server controls. The goal is 100%.
 
 <!-- totals: written by tools/control_map.py -->
-**64%** of 108 controls: 67 work, 5 work partly, 36 are missing.
+**80%** of 110 controls: 84 work, 8 work partly, 18 are missing.
 
 | Area | Mapped |
 |---|---|
-| [Playing and recording](#playing-and-recording) | 55% |
-| [Project](#project) | 44% |
-| [Mixer tracks](#mixer-tracks) | 67% |
-| [Effects](#effects) | 81% |
+| [Playing and recording](#playing-and-recording) | 94% |
+| [Project](#project) | 77% |
+| [Mixer tracks](#mixer-tracks) | 78% |
+| [Effects](#effects) | 83% |
 | [Channels and instruments](#channels-and-instruments) | 76% |
-| [Step sequencer](#step-sequencer) | 80% |
-| [Piano roll](#piano-roll) | 50% |
-| [Patterns](#patterns) | 57% |
-| [Playlist](#playlist) | 93% |
+| [Step sequencer](#step-sequencer) | 100% |
+| [Piano roll](#piano-roll) | 100% |
+| [Patterns](#patterns) | 71% |
+| [Playlist](#playlist) | 96% |
 | [Audio clips](#audio-clips) | 0% |
 | [Automation](#automation) | 75% |
-| [Listening](#listening) | 62% |
+| [Listening](#listening) | 100% |
 <!-- /totals -->
 
 Each row is one thing a person does in FL Studio. **yes** counts 1, **partly** counts
@@ -30,7 +30,7 @@ adds a control we forgot.
 
 Pick a row marked **no**. The last column says where to start: a function in FL
 Studio's MIDI scripting, or the menu that has it. Functions marked 2026 are missing in
-FL Studio 21. Then:
+FL Studio 21. `fl_api_call` lets you try one before writing a tool. Then:
 
 1. Add the tool, with tests. [Contributing](../CONTRIBUTING.md) explains the setup.
 2. Change the row to **partly** or **yes**, with the tool's name.
@@ -46,30 +46,30 @@ FL Studio 21. Then:
 | Jump to a bar | yes | `transport` |
 | Switch between pattern and song mode | yes | `transport` |
 | Loop a stretch of the song | yes | `loop_bars` |
-| Record notes or automation | no | `transport.record` |
-| Record audio from a microphone | no | `mixer.armTrack` and `transport.record` |
-| Change the playback speed | no | `transport.setPlaybackSpeed` |
-| Metronome, count-in and wait for input | no | `transport.globalTransport`; read with `ui.isMetronomeEnabled` |
+| Record notes or automation | yes | `record` |
+| Record audio from a microphone | yes | `record`, once the user has picked the track's input |
+| Change the playback speed | yes | `set_playback` |
+| Metronome, count-in and wait for input | partly | `set_playback`. Wait for input: `transport.globalTransport` |
 
 ## Project
 
 | Control | Works | Tool, or where to start |
 |---|---|---|
 | Tempo | yes | `set_tempo` |
-| Time signature | no | `general.setNumerator` (2026) |
+| Time signature | partly | `set_time_signature`, in 2026. FL Studio 21 has no function for it |
 | Undo our own changes | yes | `undo_last`, `recent_changes` |
-| Step through FL Studio's undo history | no | `general.undoUp`, `general.undoDown` |
-| Read the title, author and genre | no | `general.getProjectTitle` (2026), or the project file |
-| Export to WAV, MP3, OGG, FLAC or M4A | yes | `export_song`, `export_status` |
+| Step through FL Studio's undo history | yes | `fl_history` |
+| Read the title, author and genre | partly | `get_project`, in 2026. FL Studio 21 gives only the file's name |
+| Export to WAV, MP3, OGG, FLAC or M4A | yes | `export_song`, `export_status`, and `export_project` for a closed project |
 | Export stems, one file per mixer track | yes | `export_song` |
-| Export MIDI | no | The file is empty unless FL Studio first replaces the instruments, so write it from `get_notes` |
+| Export MIDI | yes | `export_midi`, one pattern at a time |
 | Save a new version | no | `transport.globalTransport`. Only if the user asks |
 
 ## Mixer tracks
 
 | Control | Works | Tool, or where to start |
 |---|---|---|
-| Volume | yes | `set_track`, read with `get_mixer` and `get_track` |
+| Volume | yes | `set_track`, `set_tracks`, read with `get_mixer` and `get_track` |
 | Pan | yes | `set_track` |
 | Mute and solo | yes | `set_track` |
 | Name and color | yes | `rename` |
@@ -79,10 +79,10 @@ FL Studio 21. Then:
 | Stereo separation | yes | `set_track`, read with `get_track` |
 | Swap left and right, flip polarity | yes | `set_track` |
 | The track's own three-band EQ | yes | `set_track_eq`, read with `get_track` |
-| Arm for recording | no | `mixer.armTrack` |
+| Arm for recording | yes | `set_track` |
 | Audio input and output | no | The track's input and output menus |
 | Delay compensation | no | The track's latency menu |
-| Move, insert or group tracks | no | The mixer's menu |
+| Move, insert or group tracks | partly | `group_tracks`. Moving and inserting: the mixer's menu |
 
 ## Effects
 
@@ -93,10 +93,11 @@ FL Studio 21. Then:
 | Remove an effect | yes | `remove_effect` |
 | Switch an effect on or off | yes | `set_effect_enabled` |
 | Read and change any parameter | yes | `get_plugin_params`, `set_plugin_params` |
-| Set a parameter in Hz, dB, ms or % | yes | `set_plugin_params` |
+| Set a menu or switch by its name | yes | `set_plugin_params`, `list_choices` |
+| Set a parameter in Hz, dB, ms or % | yes | `set_plugin_params`, or `shape_sound` in one word |
 | Dry/wet mix of a slot | yes | `set_effect_mix` |
 | Turn all of a track's effects off | yes | `set_track` |
-| Choose a preset | yes | `choose_preset`, for presets FL Studio knows |
+| Choose a preset | yes | `choose_preset`, `list_presets`, for presets FL Studio knows. `find_presets` and `add_preset` for files |
 | Move or copy an effect to another slot | no | The slot's menu |
 | Save and load whole effect chains | no | The mixer's menu |
 
@@ -126,21 +127,21 @@ FL Studio 21. Then:
 | Velocity, pan and pitch of each step | yes | `set_step_details` |
 | Fill every 2, 4 or 8 steps | yes | `set_steps` |
 | Swing | yes | `set_swing` |
-| Loop one channel's steps | no | `patterns.setChannelLoop` |
+| Loop one channel's steps | yes | `edit_pattern` |
 
 ## Piano roll
 
 | Control | Works | Tool, or where to start |
 |---|---|---|
 | Read notes | yes | `get_notes` |
-| Write melodies and chords | yes | `write_notes` |
+| Write melodies and chords | yes | `write_notes`, `compose` |
 | Transpose, quantize and humanize | yes | `edit_notes` |
 | Velocity and slides | yes | `write_notes`, `edit_notes` |
-| Delete chosen notes | partly | `write_notes` replaces all of them |
-| Pan, release, filter and fine pitch of a note | no | The piano roll script `write_notes` already uses |
-| Glue, chop and strum | no | The piano roll script `write_notes` already uses |
-| Import a MIDI file | no | FL Studio's File menu, or read the file and use `write_notes` |
-| Turn audio into notes | no | Edison or Newtone |
+| Delete chosen notes | yes | `edit_notes` |
+| Pan, release, filter and fine pitch of a note | yes | `write_notes`, read with `get_notes` |
+| Glue, chop and strum | yes | `edit_notes` |
+| Import a MIDI file | yes | `import_midi` |
+| Turn audio into notes | yes | `audio_to_notes` |
 
 ## Patterns
 
@@ -150,8 +151,8 @@ FL Studio 21. Then:
 | Name and color | yes | `rename` |
 | Start a new pattern | yes | `select_pattern` with an unused number |
 | Clone a pattern | yes | `clone_pattern` |
-| Set its length | no | `patterns.setPatternLength` (2026) |
-| Clear, delete and reorder | no | `patterns.clearPattern`, `patterns.movePattern` (2026) |
+| Set its length | partly | `edit_pattern`, in 2026 |
+| Clear, delete and reorder | partly | `edit_pattern` clears, in 2026. The rest: `patterns.movePattern` (2026) |
 | Split by channel | no | The pattern menu |
 
 ## Playlist
@@ -169,7 +170,7 @@ FL Studio 21. Then:
 | Slice a clip | yes | `edit_clips` |
 | Mute a clip | yes | `edit_clips` |
 | Place an audio file | yes | `place_audio` |
-| Time markers: read, add and jump | partly | `get_markers`, `add_marker`. Jumping: `arrangement.jumpToMarker` |
+| Time markers: read, add and jump | yes | `get_markers`, `add_marker`, `transport` |
 | Mute and solo a playlist track | yes | `set_playlist_track` |
 | Name and color a playlist track | yes | `rename` |
 | Several arrangements | partly | `get_playlist` reads the open one |
@@ -200,7 +201,8 @@ FL Studio 21. Then:
 
 | Control | Works | Tool, or where to start |
 |---|---|---|
-| Loudness, frequency balance and stereo width | yes | `analyze_audio` |
-| Find tracks that are too loud or clip | yes | `watch_levels` |
-| Compare with a reference track | partly | `analyze_audio` measures a WAV file; there is no comparison |
-| Find the key and tempo of a sample | no | The channel's menu detects tempo |
+| Loudness, frequency balance and stereo width | yes | `analyze_audio`, `review_export` |
+| Find tracks that are too loud or clip | yes | `watch_levels`, `check_project` |
+| Compare with a reference track | yes | `compare_reference` |
+| Find where the music covers the vocal | yes | `check_masking` |
+| Find the key and tempo of a sample | yes | `find_key_and_tempo` |

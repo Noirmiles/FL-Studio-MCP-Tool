@@ -124,6 +124,41 @@ def test_transposing_out_of_range_changes_nothing(roll):
     assert roll.notes()[0].number == 120
 
 
+def times(out):
+    return [(n["pitch"], n["start"], n["length"]) for n in out["notes"]]
+
+
+def test_edit_actions(roll):
+    def edit(**args):
+        return times(roll.call("edit_notes", channel=1, name=roll.name, **args))
+    chord = [(60, 0, 1), (64, 0, 1), (67, 0, 1)]
+    roll.call("write_notes", channel=1, name=roll.name, notes=[note(p, 0, 1) for p in (60, 64, 67)])
+    assert edit(action="strum", amount=0.25) == [(60, 0, 1), (64, 0.25, 0.75), (67, 0.5, 0.5)]
+    roll.call("undo_last")
+    assert edit(action="strum", amount=-0.25) == [(67, 0, 1), (64, 0.25, 0.75), (60, 0.5, 0.5)]
+    roll.call("undo_last")
+    assert edit(action="repeat", to_beat=2) == chord + [(p, 2, n) for p, _, n in chord]
+    assert edit(action="delete", from_beat=2, only_pitches=["E5", 67]) == chord + [(60, 2, 1)]
+    assert edit(action="chop", amount=0.75, only_pitches=[64]) == [(60, 0, 1), (64, 0, 0.75), (67, 0, 1), (64, 0.75, 0.25), (60, 2, 1)]
+    assert edit(action="glue") == chord + [(60, 2, 1)]
+    assert edit(action="glue", amount=1)[0] == (60, 0, 3)
+    assert edit(action="delete") == []
+    roll.call("undo_last", steps=5)
+    assert times(roll.call("get_notes", channel=1)) == chord + [(p, 2, n) for p, _, n in chord]
+
+
+@pytest.mark.parametrize("args, why", [
+    (dict(action="delete", transpose=2), "goes alone"), (dict(action="repeat"), "to_beat"),
+    (dict(action="repeat", to_beat=1, amount=1.5), "whole times"), (dict(action="chop", amount=0), "not a usable amount"),
+    (dict(action="repeat", to_beat=1, amount=65), "not a usable amount"),
+    (dict(only_pitches=["H2"], transpose=1), "not a note"),
+])
+def test_bad_actions_change_nothing(roll, args, why):
+    roll.call("write_notes", channel=1, name=roll.name, notes=[note(60, 0)])
+    assert why in roll.call.error("edit_notes", channel=1, name=roll.name, **args)
+    assert len(roll.notes()) == 1
+
+
 def test_other_scripts_with_the_same_letter_are_not_run(roll):
     for name in ("Fifths", "FL Chords", "Frost"):
         (roll.scripts / f"{name}.pyscript").parent.mkdir(exist_ok=True)
@@ -166,6 +201,19 @@ def test_a_lost_reply_is_read_again(roll):
     assert len(roll.ran) == 2 and len(roll.notes()) == 1
 
 
+def test_a_reply_that_is_gone_after_a_moment_is_still_read(roll, monkeypatch):
+    """In FL 21 the hint bar goes back to what the mouse rests on, after some 3 ms."""
+    look = roll.menu_open
+
+    def slow_look():        # any look at the windows takes longer than that
+        if roll.ran:
+            sys.modules["ui"].hint = ""
+        return look()
+    monkeypatch.setattr(roll, "menu_open", slow_look)
+    roll.roll.read(0, roll.name)
+    assert len(roll.ran) == 1
+
+
 def test_nothing_is_left_behind(roll):
     roll.call("write_notes", channel=1, name=roll.name, notes=[note(60, 0)])
     left = list(roll.scripts.iterdir())
@@ -182,3 +230,29 @@ def test_note_names_follow_fl():
 def test_part_of_a_reply_is_not_a_reply():
     assert parse_reply("T|96|60,0,96", "T") is None and parse_reply("X|96||end", "T") is None
     assert parse_reply("T|96||end", "T") == (96, ())
+
+
+def test_details_of_notes(roll):
+    details = dict(pan=-0.5, release=0.2, cutoff=0.8, resonance=0.3, fine_pitch_cents=50, portamento=True)
+    roll.call("write_notes", channel=1, name=roll.name, notes=[note("C5", 0, **details), note("D5", 1)])
+    first, second = roll.call("get_notes", channel=1)["notes"]
+    assert {k: first[k] for k in details} == details and not set(details) & set(second)
+
+
+def test_midi_export_and_import(roll, tmp_path, monkeypatch):
+    from fltune import mcp_server as server
+    from fltune.export import Exporter
+    folder = tmp_path / "Rendered"
+    monkeypatch.setattr(Exporter, "folder", property(lambda self: folder))
+    assert "no notes" in roll.call.error("export_midi", channels=[1])
+    roll.call("write_notes", channel=1, name=roll.name, notes=[note("C5", 0), note("E5", 4, 0.5)])
+    out = roll.call("export_midi", channels=[1, 2], name="My: tune")
+    assert [t["notes"] for t in out["tracks"]] == [2]
+    assert roll.call("export_midi", channels=[1], name="My: tune")["path"].endswith("My tune 2.mid")
+    listed = roll.call("import_midi", path=out["path"])
+    assert listed["tempo"] == 140 and [(p["lowest"], p["highest"], p["beats"]) for p in listed["parts"]] == [("C5", "E5", 4.5)]
+    back = roll.call("import_midi", path=out["path"], part=1, channel=2, name=roll.name2, from_beat=4)
+    assert starts(back) == [(64, 0)]
+    assert "no part 2" in roll.call.error("import_midi", path=out["path"], part=2, channel=2, name=roll.name2)
+    assert roll.call("undo_last")["ok"] and roll.notes(1) == []
+    assert server.midi_file.PPQ == 960

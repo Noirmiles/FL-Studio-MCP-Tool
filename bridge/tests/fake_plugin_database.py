@@ -66,13 +66,21 @@ class FakePicker(PickerWindow):
     def message(self):
         return self.waiting_message
 
+    stray = ""          # what the user types meanwhile, in a game or a document
+    clean = False
+
+    def start_clean(self):
+        self.typed, self.clean = "", True
+
     def type(self, text):
+        if not self.clean:
+            text = self.stray + text
         self.typed += text
 
     def press(self, key):
         kind, self.ui.picker = self.ui.picker, None
         typed, self.typed = self.typed, ""
-        if key != self.ENTER:
+        if key != self.ENTER or self.stray and self.stray in typed:     # FL then finds nothing
             return
         if self.after_enter:
             self.after_enter()

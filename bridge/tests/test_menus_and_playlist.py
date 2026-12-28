@@ -2,14 +2,16 @@
 with simulated FL windows."""
 import json
 import sys
+from dataclasses import replace
 
 import pytest
 
+from fltune.fl_menus import FLWindow
 from fltune import mcp_server
 from fltune.fl_client import FLClient, FLClientError, undo_steps
 from fltune.fl_menus import FLMenus
 from fltune.playlist import Playlist
-from tests.fake_fl_windows import BAR, FakeWindows, project_file
+from tests.fake_fl_windows import BAR, BUTTONS, FakeWindows, project_file
 from tests.test_mcp_server import Caller, fl, mixer  # noqa: F401
 
 SONG = [(1, 0, 2 * BAR, 1), (2, 2 * BAR, BAR, 3), (2, 4 * BAR + 48, BAR, 1)]
@@ -70,6 +72,53 @@ def test_a_saved_project_is_read_from_its_file(studio):
 def test_the_screen_agrees_with_the_file(studio):
     out = studio("get_playlist", check_screen=True)
     assert studio.bars(out) == AS_SAVED and out["compared_with_screen"] is True
+
+
+@pytest.mark.parametrize("mouse", [(400, 200), (180, 200)], ids=["on a clip", "on the track names"])
+def test_a_mouse_resting_on_the_playlist_does_not_matter(studio, mouse):
+    studio.windows.mouse = mouse
+    out = studio("get_playlist", check_screen=True)
+    assert studio.bars(out) == AS_SAVED and out["compared_with_screen"] is True
+
+
+def test_a_mouse_resting_on_a_control_fl_keeps_telling_about_does_not_matter(studio):
+    studio.windows.stuck_on = 77
+    assert studio.bars(studio("get_playlist", check_screen=True)) == AS_SAVED
+    assert studio.windows.off is None
+
+
+@pytest.mark.parametrize("was_off", [False, True])
+def test_what_the_mouse_rests_on_is_always_switched_on_again(was_off):
+    class User32:
+        calls = []
+
+        def EnableWindow(self, hwnd, on):
+            self.calls.append((hwnd.value, on))
+            return was_off
+    window = FLWindow.__new__(FLWindow)
+    window._user32 = user32 = User32()
+    user32.calls = []
+    with window.without_mouse(None):
+        pass
+    assert user32.calls == []
+    with pytest.raises(ValueError), window.without_mouse(77):
+        raise ValueError
+    assert user32.calls == [(77, False)] + ([] if was_off else [(77, True)])    # one that was off stays off
+
+
+def test_fl_saving_a_backup_meanwhile_does_not_matter(studio):
+    studio.windows.saving = 30
+    assert studio.bars(studio("get_playlist", check_screen=True)) == AS_SAVED and not studio.windows.saving
+
+
+def test_an_undone_clip_is_forgotten_even_if_fl_counts_the_same(studio, monkeypatch):
+    # Undo and then any other change bring FL's undo position back to where it was.
+    studio("edit_playlist", add=[{"pattern": 3, "track": 3, "bar": 1}])
+    real = studio.client.get_song_state
+    there = real().undo
+    assert studio("undo_last")["ok"]
+    monkeypatch.setattr(studio.client, "get_song_state", lambda: replace(real(), undo=there))
+    assert studio.bars() == AS_SAVED
 
 
 def test_clips_the_user_added_or_removed_since_saving_are_noticed(studio):
@@ -248,6 +297,17 @@ def test_looping_bars_and_playing_everything_again(studio):
     assert sys.modules["arrangement"].selected == (-1, -1)
 
 
+def test_jumping_to_a_marker(studio):
+    for bar, name in ((5, "Drop"), (1, "Intro"), (3, "Pre-drop")):
+        studio("add_marker", bar=bar, name=name)
+    ticks = studio.client.get_song_state().ticks_per_bar if hasattr(studio, "client") else 384
+    for name, bar in (("drop", 5), ("intro", 1), ("pre", 3)):
+        assert studio("transport", action="go_to", marker=name)["mode"] == "song"
+        assert sys.modules["transport"].position == (bar - 1) * ticks
+    assert "Intro, Pre-drop, Drop" in studio.error("transport", action="go_to", marker="Verse")
+    assert "without a bar" in studio.error("transport", action="go_to", marker="Drop", bar=2)
+
+
 def test_markers(studio):
     studio("add_marker", bar=5, name="Drop")
     assert studio("add_marker", bar=1, name="Intro") == {"markers": ["Intro", "Drop"]}
@@ -299,6 +359,51 @@ def test_removing_an_effect_and_undoing_it(studio):
 
 def test_the_wrong_effect_is_not_removed(studio):
     assert "holds Pro-Q 3, not Limiter" in studio.error("remove_effect", track=3, slot=1, plugin="Limiter")
+
+
+@pytest.mark.parametrize("wrong", [range(1, 85), range(7, 12), range(8, 9), range(20, 30), range(40, 44)])
+def test_a_hint_about_something_else_does_not_matter(studio, wrong):
+    studio.windows.wrong = wrong
+    out = studio("get_playlist", check_screen=True)
+    assert studio.bars(out) == AS_SAVED
+
+
+def test_an_effect_with_a_menu_of_its_own_is_removed_from_its_title(studio):
+    studio.windows.own_menu = True      # Edison
+    studio.windows.in_front = "Pro-Q 3  \ue5a0 (Vocals)\ue5ff"
+    assert studio("remove_effect", track=3, slot=1, plugin="Pro-Q 3")["removed"] == "Pro-Q 3"
+
+
+@pytest.mark.parametrize("title", ["Pro-Q 3 (Track 4)", "bx_glue (Vocals)"])
+def test_another_plugins_window_in_front_is_left_alone(studio, title):
+    studio.windows.in_front = title     # the one we want is detached
+    used = []
+    click = studio.windows.click
+    studio.windows.click = lambda hwnd, x, y: used.append(hwnd) or click(hwnd, x, y)
+    assert studio("remove_effect", track=3, slot=1, plugin="Pro-Q 3")["removed"] == "Pro-Q 3"
+    assert used == []
+
+
+def test_a_channel_still_opening_does_not_get_another_one_deleted(studio, monkeypatch):
+    # A big plugin selects itself late, so a click on the row above seems to be the right one.
+    rack = sys.modules["channels"].names
+    rack.append("Massive X")
+    real, asked = studio.client.selected_channels, []
+
+    def selected():
+        asked.append(1)
+        return [2] if len(asked) <= 2 else real()
+    monkeypatch.setattr(studio.client, "selected_channels", selected)
+    monkeypatch.setattr(type(studio.windows), "drag", _off_by_one(type(studio.windows).drag, asked))
+    assert studio("remove_channel", channel=3, name="Massive X")["channels"] == ["Kick", "Clap"]
+    assert rack == ["Kick", "Clap"]
+
+
+def _off_by_one(drag, asked):
+    """Early clicks land on the row above."""
+    def changed(self, hwnd, x, to_x, y, shift="", to_y=None):
+        return drag(self, hwnd, x, to_x, y - 31 if hwnd == BUTTONS and len(asked) <= 2 else y, shift, to_y)
+    return changed
 
 
 def test_a_menu_that_does_nothing_is_an_error(studio):

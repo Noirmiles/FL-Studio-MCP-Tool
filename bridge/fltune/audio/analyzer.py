@@ -13,6 +13,8 @@ from typing import Any
 
 import numpy as np
 
+from fltune.audio.files import open_sound
+
 
 SCHEMA_VERSION = 1
 MIN_LRA_SECONDS = 10
@@ -30,8 +32,8 @@ def analyze_wav(wav_path: Path) -> dict[str, Any]:
     if not wav_path.exists():
         raise FileNotFoundError(f"WAV file does not exist: {wav_path}")
 
-    import soundfile as sf
-    samples, sample_rate = sf.read(str(wav_path), always_2d=True)
+    with open_sound(wav_path) as f:
+        samples, sample_rate = f.read(always_2d=True), f.samplerate
     # samples shape: (frames, channels), float32
     channels = samples.shape[1]
     duration_s = samples.shape[0] / sample_rate

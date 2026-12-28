@@ -8,18 +8,19 @@ from __future__ import annotations
 import ctypes
 import os
 import re
-import shutil
 import sys
 from ctypes import wintypes
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Optional
 
+from fltune import my_notes
 from fltune.fl_client import FLClient, FLClientError
 from fltune.plugin_library import EFFECT, INSTRUMENT, PluginLibrary, database_dir
 
 OK, BAD, WAIT = "ok", "bad", "wait"     # green, red, grey
 SCRIPT_NAME = "device_fltune.py"
+_FOLDER_LINE = '\nINSTALLED_IN = ""\n'
 SERVER_EXES = ("fl-studio-mcp-tool.exe", "fltune-mcp.exe")
 FL_EXES = ("fl64.exe", "fl.exe")
 FIRST_FL_WITH_FILES = 24    # older versions answer over MIDI and need port numbers
@@ -56,7 +57,11 @@ def install_script(bridge_dir: Path) -> None:
         raise OSError("FL Studio's settings folder wasn't found. Open FL Studio once, "
                       "close it, and try again.")
     bridge_dir.mkdir(exist_ok=True)
-    shutil.copyfile(source, bridge_dir / SCRIPT_NAME)
+    script = source.read_text(encoding="utf-8")
+    if script.count(_FOLDER_LINE) != 1:
+        raise OSError("The FL Studio script in this copy is damaged. Install the tool again.")
+    script = script.replace(_FOLDER_LINE, f"\nINSTALLED_IN = {ascii(str(bridge_dir))}\n")
+    (bridge_dir / SCRIPT_NAME).write_text(script, encoding="utf-8")
 
 
 def update_script(bridge_dir: Path) -> bool:
@@ -84,7 +89,7 @@ class System:
 
     def fl_major(self, pid: int) -> Optional[int]:
         path = process_path(pid)
-        return _file_major(path) if path else None
+        return file_major(path) if path else None
 
     def loopmidi_exe(self) -> Optional[Path]:
         for var in ("ProgramFiles(x86)", "ProgramFiles"):
@@ -106,7 +111,7 @@ class Checker:
         port = self._port("loopmidi.exe" in running)
         script = self._script()
         fl, ports = self._fl(running, port.state == OK, script.state == OK)
-        return [self._loopmidi(running), port, script, fl, ports, self._plugins(),
+        return [self._loopmidi(running), port, script, fl, ports, self._plugins(), self._research(),
                 self._ai(running, fl.state == OK)]
 
     def close(self) -> None:
@@ -179,6 +184,17 @@ class Checker:
         counts = [(len(self.library.families(k)), k) for k in (EFFECT, INSTRUMENT)]
         detail = ", ".join(f"{n} {kind}{'' if n == 1 else 's'}" for n, kind in counts)
         return Check(title, OK, detail, "See list", "show_plugins")
+
+    @staticmethod
+    def _research() -> Check:
+        title = "Your research"
+        notes, places, gone = my_notes.count()
+        if gone:
+            return Check(title, WAIT, "An imported folder isn't there anymore", "See list", "show_research")
+        if not notes:
+            return Check(title, WAIT, "Optional. Add notes of your own.", "Import", "show_research")
+        return Check(title, OK, f"{notes} note{'' if notes == 1 else 's'} in {places} folder{'' if places == 1 else 's'}",
+                     "See list", "show_research")
 
     @staticmethod
     def _restart(title: str, name: str) -> Check:
@@ -279,7 +295,7 @@ def process_command_line(pid: int) -> str:
         lib.CloseHandle(handle)
 
 
-def _file_major(path: str) -> Optional[int]:
+def file_major(path: str) -> Optional[int]:
     """The first number of a program's file version."""
     lib = ctypes.WinDLL("version")
     lib.VerQueryValueW.argtypes = [

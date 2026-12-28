@@ -12,7 +12,7 @@ import threading
 import time
 from typing import Callable, Optional
 
-from fltune.fl_client import FLClientError, MixerState, Peaks
+from fltune.fl_client import FLClientError, MixerState, Peaks, RoutingInfo
 
 POLL_S = 0.05
 MAX_WATCH_S = 15 * 60
@@ -22,8 +22,10 @@ STANDS_OUT_DB = 12.0
 MIN_TRACKS_TO_COMPARE = 4
 
 
-def to_db(level: float) -> float:
-    return 20 * math.log10(level) if level > 0 else -math.inf
+def to_db(reading: float) -> float:
+    """A meter reading in dB. FL's documentation says 1.0 is 0 dB, and leaves out that
+    the scale is logarithmic. Measured in FL 21 and 2026 against exported files."""
+    return 20 * math.log10((42 ** reading - 1) / 41) if reading > 0 else -math.inf
 
 
 class LevelWatch:
@@ -88,6 +90,27 @@ class LevelWatch:
             near = max((r[track] for r in (before, newest) if track < len(r)), default=0.0)
             if near >= value * (0.9 if value == 1.0 else 0.3):
                 self.highest[track] = max(self.highest[track], value)
+
+
+def headroom_plan(state: MixerState, highest: list[float], target_db: float,
+                  routes: Callable[[int], list[RoutingInfo]]) -> dict:
+    """New volumes that make the master peak at the target and leave the balance alone:
+    every track that plays into the master moves by the same amount."""
+    master = to_db(highest[0]) if highest else -math.inf
+    if not math.isfinite(master):
+        return {"change_db": 0.0, "tracks": []}
+    change = round(target_db - master, 1)
+    heard = {t.idx: routes(t.idx) for t in state.tracks if t.idx and t.volume_db is not None
+             and t.idx < len(highest) and to_db(highest[t.idx]) > SILENT_DB}
+    into_master = {i for i, sends in heard.items() if any(r.dst == 0 for r in sends)}
+    moves = [{"track": t.idx, "name": t.name, "volume_db": round(t.volume_db + change, 1)}
+             for t in state.tracks if t.idx in into_master]
+    if any(m["volume_db"] > 5.6 for m in moves):       # the top of FL's fader
+        return {"change_db": change, "tracks": [], "problem": "Some faders would go past their top. Aim lower."}
+    twice = sorted({(r.src, r.dst) for i in into_master for r in heard[i] if r.dst in into_master and r.level > 0})
+    notes = [f"Track {src} also plays into track {dst}, so track {dst} gets quieter twice. Measure again afterwards."
+             for src, dst in twice]
+    return {"change_db": change, "tracks": moves, **({"notes": notes} if notes else {})}
 
 
 def check(state: MixerState, highest: list[float]) -> dict:

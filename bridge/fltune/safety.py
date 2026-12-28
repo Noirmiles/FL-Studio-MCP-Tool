@@ -50,6 +50,7 @@ Modelled on safety.py from flstudio-mcp
 """
 from __future__ import annotations
 
+import re
 import threading
 import time
 from collections import deque
@@ -57,14 +58,14 @@ from dataclasses import dataclass, field, replace
 from typing import Callable, Optional
 
 from fltune.curves import (
-    CurveSet, Physical, canonical_unit, default_curves, parse_display,
+    Choice, CurveSet, Physical, canonical_unit, default_curves, parse_display,
 )
 from fltune.fl_client import (
     FLClient, FLClientError, ParamBatch, ParamWriteResult, WriteEcho, Look, Setting, Steps, undo_steps,
 )
 from fltune.fl_menus import MenuError
 from fltune.piano_roll import Note, PianoRoll, PianoRollError, Score
-from fltune.seek import seek
+from fltune.seek import SPOTS, Memory, close_enough, entries_of, pick, seek
 
 MAX_ENTRIES = 50
 
@@ -72,7 +73,8 @@ MAX_ENTRIES = 50
 # reading sooner returns the previous text. Measured 2026-08-08 (see
 # tools/dial.py): 0.15 s is enough, 0.25 s leaves margin.
 SETTLE_S = 0.25
-_DISPLAY_POLL_S = 0.015
+_DISPLAY_POLL_S = 0.004
+_STILL_S = 0.03         # a text that is the same after this long won't change again
 _IGNORED = 0.02         # a value this far off that didn't move at all was ignored
 
 # A real-unit write counts as on target when the plugin's display is
@@ -143,6 +145,19 @@ class ChangeLog:
         with self._lock:
             return self._dq[-1]["label"] if self._dq else None
 
+    def clear(self) -> None:
+        with self._lock:
+            self._dq.clear()
+
+    def newest_group(self) -> int:
+        with self._lock:
+            return self._next_group
+
+    def groups_since(self, group: int) -> int:
+        """How many undo steps were logged after that one."""
+        with self._lock:
+            return len({e["group"] for e in self._dq if e["group"] > group})
+
     def recent(self, n: int = 10) -> list[dict]:
         with self._lock:
             return list(self._dq)[-n:]
@@ -168,10 +183,76 @@ def _changed(before: Optional[float], after: float) -> bool:
     return before is not None and abs(before - after) > _NOOP_EPSILON
 
 
+_NO_RANGE = ("FL Studio doesn't know this control's range right now, usually because that part of the plugin "
+             "is switched off. It was set back. Turn that part on first")
+
+
+class AbsurdValue(ValueError):
+    """A control went far outside of any real range."""
+
+
+def out_of_range(display: str) -> bool:
+    """Whether this can't be a real setting. Distructor's unused modules take raw
+    numbers instead of 0 to 1, so one percent of a turn there gives +86 dB."""
+    if "/" in display:              # "96 dB/oct" is a filter's slope
+        return False
+    for unit, most in (("dB", 80), ("%", 100_000)):
+        shown = parse_display(display, unit)
+        if shown and shown[1] == unit and shown[0] > most:
+            return True
+    return False
+
+
+class _Knob:
+    """One control of one plugin, turned while watching what the plugin shows."""
+
+    def __init__(self, client: FLClient, track, slot, plugin: str, index: int, settle_s: float) -> None:
+        self._client, self._at = client, {"track": track, "slot": slot}
+        self._plugin, self._index, self._settle_s = plugin, index, settle_s
+        self._showing = ""
+
+    def read(self) -> tuple[float, str]:
+        params = self._client.get_params([self._index], **self._at).params
+        if not params:
+            raise FLClientError(f"param [{self._index}] could not be read")
+        self._showing = params[0].display
+        return params[0].value, params[0].display
+
+    def write(self, value: float) -> None:
+        result = self._client.set_params([(self._index, value)], expect_plugin=self._plugin or None,
+                                         **self._at).results[0]
+        if not result.ok:
+            raise FLClientError(result.error)
+
+    def still(self, display: str) -> bool:
+        """Whether it goes on showing this. Some plugins' text runs after the setting."""
+        time.sleep(min(_STILL_S, self._settle_s))
+        return self.read()[1] == display
+
+    def turn(self, value: float) -> tuple[float, str]:
+        """Set it, then wait for the display, which follows some ms later."""
+        old, last, again = self._showing, None, False
+        self.write(value)
+        begun = time.monotonic()
+        end = begun + self._settle_s
+        while True:
+            time.sleep(min(_DISPLAY_POLL_S, self._settle_s))
+            now = self.read()
+            # Changed, and the same twice in a row; or it won't change.
+            if now[1] != old and now[1] == last or time.monotonic() >= end:
+                if out_of_range(now[1]):
+                    raise AbsurdValue(f"it went to {now[1].strip()}. {_NO_RANGE}")
+                return now
+            if not again and now[1] == old and time.monotonic() >= begun + self._settle_s / 2:
+                again = True        # Waves plugins may keep the old text until told twice
+                self.write(value)
+            last = now[1]
+
+
 def _off_target(want: Optional[Physical], display: str) -> str:
     """'' when the plugin shows what was asked for (or we can't tell);
     otherwise a message saying what it shows instead."""
-    if want is None:
+    if not isinstance(want, Physical):
         return ""
     want_unit, mult = canonical_unit(want.unit)
     shown = parse_display(display, want_unit)
@@ -193,6 +274,17 @@ def _where(track: Optional[int], slot: Optional[int]) -> str:
     return f"track {track} slot {(slot or 0) + 1}"
 
 
+def _other_project(before: tuple[str, str], now: tuple[str, str]) -> bool:
+    """FL doesn't tell scripts that it opened a project, but its undo list starts over
+    then. Saving under another name changes the name and keeps the list."""
+    def length(undo: str) -> int:
+        found = re.search(r"/(\d+)", undo)
+        return int(found[1]) if found else 0
+    if before[0] == now[0]:
+        return length(before[1]) > 1 and length(now[1]) <= 1
+    return before[1] != now[1] or length(now[1]) <= 1
+
+
 class SafetyLayer:
     """FLClient's write methods, with every reversible change logged."""
 
@@ -203,14 +295,19 @@ class SafetyLayer:
         curves: Optional[CurveSet] = None,
         settle_s: float = SETTLE_S,
         roll: Optional[PianoRoll] = None,
+        project_name: Callable[[], str] = lambda: "",
     ) -> None:
         self._client = client
         self._piano_roll = roll
         self._log = log if log is not None else ChangeLog()
         self._fl_undo: Optional[str] = None     # where FL's undo list stood after our last change
+        self._project_name = project_name
+        self._seen: Optional[tuple[str, str]] = None    # the project's name and FL's undo list, last time
+        self.lost_undo = False                  # steps were dropped because another project was opened
         self._others = 0                        # how often someone else changed something in between
         self._curves = curves if curves is not None else default_curves()
         self._settle_s = settle_s
+        self._memory = Memory()
         # Cleared when FL answers "unknown op" to set_params: the installed
         # script predates batching, so single writes go out un-snapshotted.
         self._batch_supported = True
@@ -236,10 +333,21 @@ class SafetyLayer:
         With `settle`, wait for FL to refresh its display strings and
         re-read them, so `display` is what the plugin shows now, and a
         real-unit write that landed off target is reported as failed."""
-        if any(isinstance(v, Physical) for _, v in writes):
+        if any(isinstance(v, (Physical, Choice)) for _, v in writes):
             return self._set_params_physical(writes, track, slot, settle)
         batch = self._write_logged(writes, track, slot)
-        return self._insist(self._settled(batch, {}), writes) if settle else batch
+        return self._insist(self._take_back_absurd(self._settled(batch, {})), writes) if settle else batch
+
+    def _take_back_absurd(self, batch: ParamBatch) -> ParamBatch:
+        """Undo writes that made a control show something like +107 dB, and report them."""
+        bad = [r for r in batch.results if r.ok and r.before is not None and out_of_range(r.display)]
+        if not bad:
+            return batch
+        self._client.set_params([(r.index, r.before) for r in bad], track=batch.track, slot=batch.slot,
+                                expect_plugin=batch.plugin_name or None)
+        return replace(batch, results=[
+            replace(r, ok=False, value=r.before, error=f"it went to {r.display.strip()}. {_NO_RANGE}")
+            if r in bad else r for r in batch.results])
 
     def _insist(self, batch: ParamBatch, writes: list[tuple[int, float]]) -> ParamBatch:
         """Write again what the plugin ignored, as Auto-Tune Pro does for a
@@ -264,7 +372,7 @@ class SafetyLayer:
         return batch
 
     def _set_params_physical(self, writes, track, slot, settle) -> ParamBatch:
-        wanted = {i: v for i, v in writes if isinstance(v, Physical)}
+        wanted = {i: v for i, v in writes if isinstance(v, (Physical, Choice))}
         info = self._client.get_params(sorted(wanted), track=track, slot=slot)
         names = {p.index: p.name for p in info.params}
         plugin = info.plugin_name or ""
@@ -273,12 +381,15 @@ class SafetyLayer:
         by_display: list[int] = []      # positions with no curve
         plain: list[tuple[int, float]] = []
         for pos, (index, value) in enumerate(writes):
-            if not isinstance(value, Physical):
+            if not isinstance(value, (Physical, Choice)):
                 plain.append((index, value))
                 continue
             try:
                 if index not in names:
                     raise ValueError(f"param [{index}] could not be read")
+                if isinstance(value, Choice):
+                    by_display.append(pos)
+                    continue
                 if self._curves.find(plugin, names[index]) is None:
                     by_display.append(pos)
                     continue
@@ -289,12 +400,14 @@ class SafetyLayer:
         if plain:
             batch = self._write_logged(plain, info.track, info.slot)
             if settle:
-                batch = self._settled(batch, wanted)
+                batch = self._take_back_absurd(self._settled(batch, wanted))
         else:
             batch = ParamBatch(track=info.track, slot=info.slot, plugin_name=plugin, results=[])
 
         for pos in by_display:
-            rejected[pos] = self._seek(info.track, info.slot, plugin, *writes[pos])
+            index, value = writes[pos]
+            look_for = self._choose if isinstance(value, Choice) else self._seek
+            rejected[pos] = look_for(info.track, info.slot, plugin, index, value)
         done = iter(batch.results)
         merged = [rejected[pos] if pos in rejected else next(done) for pos in range(len(writes))]
         return replace(batch, results=merged)
@@ -308,54 +421,125 @@ class SafetyLayer:
         def fail(message: str) -> ParamWriteResult:
             return ParamWriteResult(index=index, ok=False, error=message)
 
-        def read() -> tuple[float, str]:
-            params = self._client.get_params([index], track=track, slot=slot).params
-            if not params:
-                raise FLClientError(f"param [{index}] could not be read")
-            return params[0].value, params[0].display
-
-        showing = ""
-
-        def turn(value: float) -> tuple[float, str]:
-            """Set it, then wait for the display, which follows some ms later."""
-            nonlocal showing
-            batch = self._client.set_params([(index, value)], track=track, slot=slot,
-                                            expect_plugin=plugin or None)
-            if not batch.results[0].ok:
-                raise FLClientError(batch.results[0].error)
-            old, showing = showing, ""
-            end = time.monotonic() + self._settle_s
-            while True:
-                time.sleep(min(_DISPLAY_POLL_S, self._settle_s))
-                now = read()
-                # Changed, and the same twice in a row; or it won't change.
-                if now[1] != old and now[1] == showing or time.monotonic() >= end:
-                    showing = now[1]
-                    return now
-                showing = now[1]
-
-        start, display = read()
-        showing = display
+        knob = _Knob(self._client, track, slot, plugin, index, self._settle_s)
+        start, display = knob.read()
         unit, mult = canonical_unit(want.unit)
         shown = parse_display(display, unit)
-        if shown is None:
-            return fail(f"it shows {display.strip() or 'nothing'}, not a number; give a value from 0 to 1")
-        if shown[1] and shown[1].lower() != unit.lower():
-            return fail(f"it shows {display.strip()}, which is in {shown[1]}, not {want.unit}")
-        target = want.target * mult
+        at, goal, control = start, want.target * mult, (plugin, index, unit)
+
+        def turn(setting: float) -> tuple[float, str]:
+            value, text = knob.turn(setting)
+            seen = parse_display(text, unit)
+            if seen is not None:
+                self._memory.note(control, setting, seen[0])
+            return value, text
+
+        def off() -> str:
+            """Why it can't be set in this unit, if so."""
+            if shown is None:
+                return f"it shows {display.strip() or 'nothing'}, not a number; give a value from 0 to 1, or a choice"
+            if shown[1] and shown[1].lower() != unit.lower():
+                return f"it shows {display.strip()}, which is in {shown[1]}, not {want.unit}"
+            return ""
         try:
-            value, display = seek(turn, start, display, target, unit)
+            near = self._memory.near(control, goal) if shown is not None and not off() else None
+            if near:                    # it was here before, so go straight there
+                setting, low, high = near
+                value, text = turn(setting)
+                seen = parse_display(text, unit)
+                margin = close_enough(goal)
+                if seen is not None and abs(seen[0] - goal) <= margin and knob.still(text):
+                    self._log_turn(track, slot, plugin, index, start, value)
+                    return ParamWriteResult(index=index, ok=True, value=value, display=text, before=start)
+                if seen is not None and low - margin <= seen[0] <= high + margin:
+                    at, display, shown = setting, text, seen
+                else:
+                    self._memory.forget(control)
+                    display = knob.turn(start)[1]
+                    shown = parse_display(display, unit)
+            # The text can still be that of an earlier setting (Waves Curves), or from before
+            # another control turned this one off (Serato Sample). The search would then start
+            # from a wrong idea, or not at all.
+            if shown is not None and not off():
+                display = turn(at)[1]
+                shown = parse_display(display, unit)
+            # A filter that is off shows "Off", and a number anywhere else.
+            for spot in (0.5, 0.25, 0.75, 0.9, 0.1) if shown is None and display.strip() else ():
+                at, elsewhere = turn(spot)
+                shown = parse_display(elsewhere, unit)
+                if shown is not None:
+                    display = turn(at)[1]
+                    shown = parse_display(display, unit)
+                    break
+            if off():
+                if at != start:
+                    knob.write(start)
+                return fail(off())
+            value, display = seek(turn, at, display, goal, unit)
+            if not knob.still(display):
+                value, display = turn(value)
+                shown = parse_display(display, unit)
+                if shown is not None and abs(shown[0] - goal) > close_enough(goal):
+                    value, display = seek(turn, value, display, goal, unit)
+        except AbsurdValue as exc:
+            knob.write(start)
+            return fail(str(exc))
         except FLClientError:
-            self._client.set_params([(index, start)], track=track, slot=slot, expect_plugin=plugin or None)
+            knob.write(start)
             raise
-        if _changed(start, value):
-            self._log.append(
-                {"op": "set_params", "track": track, "slot": slot, "plugin_name": plugin,
-                 "items": [{"index": index, "before": start, "after": value}]},
-                label=f"1 param(s) on {plugin or 'plugin'} ({_where(track, slot)})")
+        self._log_turn(track, slot, plugin, index, start, value)
         miss = _off_target(want, display)
         return ParamWriteResult(index=index, ok=not miss, value=value, display=display, before=start,
                                 error=f"{miss}, the closest it gets" if miss else "")
+
+    def _log_turn(self, track, slot, plugin: str, index: int, before: float, after: float) -> None:
+        if _changed(before, after):
+            self._log.append(
+                {"op": "set_params", "track": track, "slot": slot, "plugin_name": plugin,
+                 "items": [{"index": index, "before": before, "after": after}]},
+                label=f"1 param(s) on {plugin or 'plugin'} ({_where(track, slot)})")
+
+    def _choose(self, track, slot, plugin: str, index: int, want: Choice) -> ParamWriteResult:
+        """Pick a menu entry by name. Logged as one write."""
+        knob = _Knob(self._client, track, slot, plugin, index, self._settle_s)
+        start, _ = knob.read()
+        found = None
+        try:
+            entries = entries_of(knob.turn, want.text)
+            found = pick(entries, want.text)
+        except AbsurdValue as exc:
+            return ParamWriteResult(index=index, ok=False, error=str(exc))
+        finally:
+            if found is None:
+                knob.write(start)
+        if found is None:
+            return ParamWriteResult(index=index, ok=False, error=(
+                f"it has no single choice called {want.text!r}. It shows: {', '.join(list(entries)[:40]) or 'nothing'}"))
+        # Some plugins show the choice where it was put, and then jump to the one before
+        # (Diva). So look again a moment later, and try places around it.
+        for step in (0, 1, -1, 2, -2, 3, -3):
+            at = entries[found] + step / SPOTS
+            if not 0 <= at <= 1:
+                continue
+            knob.turn(at)
+            time.sleep(self._settle_s / 2)
+            value, display = knob.read()
+            if display.strip() == found:
+                break
+        else:
+            knob.write(start)
+            return ParamWriteResult(index=index, ok=False, error=f"the plugin shows {display.strip()}, not {found}")
+        self._log_turn(track, slot, plugin, index, start, value)
+        return ParamWriteResult(index=index, ok=True, value=value, display=display, before=start)
+
+    def choices(self, track: int, slot: int, plugin: str, index: int) -> dict[str, float]:
+        """Every text a control can show, and a setting that gives it. Leaves it where it was."""
+        knob = _Knob(self._client, track, slot, plugin, index, self._settle_s)
+        start, _ = knob.read()
+        try:
+            return entries_of(knob.turn)
+        finally:
+            knob.write(start)
 
     def _settled(self, batch: ParamBatch, wanted: dict) -> ParamBatch:
         """Re-read the written params once FL's display strings caught up."""
@@ -368,6 +552,20 @@ class SafetyLayer:
         except FLClientError:
             return batch   # older script: keep the same-tick read-back
         fresh = {p.index: p for p in info.params}
+        # The text may be an old one that stays until the value is written twice.
+        # Only for numbers: writing twice could press a button twice.
+        same = [(r.index, fresh[r.index].value) for r in batch.results
+                if r.ok and r.before is not None and r.index in fresh and _changed(r.before, r.value)
+                and r.display == fresh[r.index].display and parse_display(r.display)]
+        if same:
+            try:
+                self._client.set_params(same, track=batch.track, slot=batch.slot,
+                                        expect_plugin=batch.plugin_name or None)
+                time.sleep(self._settle_s / 2)
+                info = self._client.get_params([i for i, _ in same], track=batch.track, slot=batch.slot)
+                fresh.update({p.index: p for p in info.params})
+            except FLClientError:
+                pass
         results = []
         for r in batch.results:
             p = fresh.get(r.index) if r.ok else None
@@ -384,7 +582,8 @@ class SafetyLayer:
         items = [
             {"index": r.index, "before": r.before, "after": r.value}
             for r, (_, wanted) in zip(batch.results, writes)
-            if r.ok and _changed(r.before, float(wanted))
+            # Both: some report the new value late, and some switches read backwards.
+            if r.ok and (_changed(r.before, float(wanted)) or _changed(r.before, r.value))
         ]
         if items:
             where = _where(batch.track, batch.slot)
@@ -620,17 +819,30 @@ class SafetyLayer:
 
     def before_change(self) -> None:
         """Notice whether the user changed anything since our last change."""
-        if self._fl_undo is None or self._where() != self._fl_undo:
+        now = self._where()
+        if self._fl_undo is None or now != self._fl_undo:
             self._others += 1
+
+    def check_project(self) -> None:
+        """Drop our steps if another project was opened since."""
+        self._where()
 
     def after_change(self) -> None:
         self._fl_undo = self._where()
 
     def _where(self) -> Optional[str]:
+        """Where FL's undo list stands. Forgets our steps if they belong to another
+        project: put back there, the old values would land on whatever has that number."""
         try:
-            return self._client.get_song_state().undo
+            undo = self._client.get_song_state().undo
         except FLClientError:
             return None
+        now = (self._project_name(), undo)
+        if self._seen is not None and _other_project(self._seen, now):
+            self.lost_undo = self.lost_undo or len(self._log) > 0
+            self._log.clear()
+        self._seen = now
+        return undo
 
     # --- undo ------------------------------------------------------------
 
@@ -672,6 +884,24 @@ class SafetyLayer:
             if any(r.ok and abs(r.value - before) > _RESTORE_TOLERANCE
                    for r, (_, before) in zip(batch.results, writes)):
                 batch = self._settled(batch, {})        # some plugins report a new value late
+            if len(writes) > 1:         # one control may have moved another, like a sync switch
+                time.sleep(self._settle_s)
+                now = {p.index: p.value for p in self._client.get_params(
+                    list(oldest), track=entry["track"], slot=entry["slot"]).params}
+                moved = [(i, v) for i, v in writes if i in now and abs(now[i] - v) > _RESTORE_TOLERANCE]
+                if moved:
+                    fixed = {r.index: r for r in self._client.set_params(
+                        moved, track=entry["track"], slot=entry["slot"],
+                        expect_plugin=entry["plugin_name"] or None).results}
+                    batch = replace(batch, results=[fixed.get(r.index, r) for r in batch.results])
+            # Fruity Scratcher's Mute reads 1 after writing 0, and the other way round.
+            turned = [(r.index, 1.0 - before) for r, (_, before) in zip(batch.results, writes)
+                      if r.ok and before in (0.0, 1.0) and abs(r.value - (1.0 - before)) <= _RESTORE_TOLERANCE]
+            if turned:
+                fixed = {r.index: r for r in self._client.set_params(
+                    turned, track=entry["track"], slot=entry["slot"],
+                    expect_plugin=entry["plugin_name"] or None).results}
+                batch = replace(batch, results=[fixed.get(r.index, r) for r in batch.results])
             issues = []
             for r, (index, before) in zip(batch.results, writes):
                 if not r.ok:

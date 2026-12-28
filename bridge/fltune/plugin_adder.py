@@ -37,9 +37,11 @@ TEMP_FOLDER = "FL Tune Support (temporary)"
 # for FL 21, whose scripts can't read back a name with a no-break space.
 SUFFIX = "  "
 EFFECT_SLOTS = 10
+PATCHER = "Patcher"
 LOADING = "Fruity Wrapper"      # what FL calls a VST that hasn't finished loading
 LOAD_TIMEOUT_S = 45.0
 NOTHING_HAPPENED_S = 5.0
+LATE_S = 2.0            # how much longer to look before trying a second time
 SETTLE_S = 3.0          # FL shows placeholder names for a moment while a plugin loads
 _FL_EXES = ("fl64.exe", "fl.exe")
 
@@ -62,7 +64,7 @@ class PickerWindow:
     _MAIN, _PICKER = "TFruityLoopsMainForm", "TPlugListForm"
     _MESSAGES = ("TMsgForm", "#32770")      # FL's own, and dialogs opened by plugins
     _WM_KEYDOWN, _WM_KEYUP, _WM_CHAR = 0x100, 0x101, 0x102
-    ENTER, ESCAPE = 13, 27
+    ENTER, ESCAPE, BACKSPACE = 13, 27, 8
 
     def __init__(self) -> None:
         self._user32 = u = ctypes.WinDLL("user32")
@@ -76,6 +78,7 @@ class PickerWindow:
         u.GetForegroundWindow.restype = wintypes.HWND
         u.SetForegroundWindow.argtypes = [wintypes.HWND]
         u.BringWindowToTop.argtypes = [wintypes.HWND]
+        u.SetFocus.argtypes = [wintypes.HWND]
         u.AttachThreadInput.argtypes = [wintypes.DWORD, wintypes.DWORD, wintypes.BOOL]
 
     def _find(self, class_name: str) -> Optional[int]:
@@ -135,6 +138,24 @@ class PickerWindow:
         finally:
             u.AttachThreadInput(ours, theirs, False)
         time.sleep(0.1)
+
+    def start_clean(self) -> None:
+        """Keep the user's typing out of the picker, and remove what already got in.
+
+        FL has to be in front while the picker is open, so whatever the user types in a
+        game or a document goes there. Without the keyboard focus, only what we post does."""
+        hwnd = self._find(self._PICKER)
+        if hwnd is None:
+            return
+        u = self._user32
+        theirs, ours = u.GetWindowThreadProcessId(hwnd, None), ctypes.WinDLL("kernel32").GetCurrentThreadId()
+        if u.AttachThreadInput(ours, theirs, True):
+            try:
+                u.SetFocus(None)
+            finally:
+                u.AttachThreadInput(ours, theirs, False)
+        for _ in range(40):
+            u.PostMessageW(hwnd, self._WM_CHAR, self.BACKSPACE, 1)
 
     def message(self) -> Optional[str]:
         """The title of a message FL or a plugin is waiting on, if there is one."""
@@ -209,7 +230,7 @@ class PluginAdder:
         self._load_timeout = load_timeout_s
         self._pace = pace       # tests run with short waits
 
-    def add_effect(self, plugin: Plugin, track: int) -> Added:
+    def add_effect(self, plugin: Plugin, track: int, preset: Optional[bytes] = None) -> Added:
         before = {(e.track, e.slot): e for e in self._client.get_all_plugins()}
         if sum(t == track for t, _ in before) >= EFFECT_SLOTS:
             raise PluginAddError(f"Track {track} already has {EFFECT_SLOTS} effects, the most FL "
@@ -221,9 +242,11 @@ class PluginAdder:
                     or before[e.track, e.slot].plugin_name != e.plugin_name]
 
         def right(e) -> bool:
-            return e.track == track and e.shown_name.strip() == plugin.name
+            # FL puts its VFX plugins inside Patcher, as they only work there.
+            shown = PATCHER if plugin.name.startswith("VFX ") else plugin.name
+            return e.track == track and e.shown_name.strip() == shown
 
-        for effect in self._pick(plugin, track, new_effects, right):
+        for effect in self._pick(plugin, track, new_effects, right, preset):
             where = f"track {effect.track} slot {effect.slot + 1}"
             if effect.plugin_name == LOADING:
                 raise PluginAddError(f"FL Studio couldn't finish loading {plugin.name}. Look at FL "
@@ -240,7 +263,7 @@ class PluginAdder:
                                  f"{plugin.name} on track {track}. {state} Delete it in the mixer.")
         raise PluginAddError(self._nothing(plugin))
 
-    def add_instrument(self, plugin: Plugin) -> Added:
+    def add_instrument(self, plugin: Plugin, preset: Optional[bytes] = None) -> Added:
         before = self._client.get_channels()
 
         def new_channels():
@@ -250,7 +273,7 @@ class PluginAdder:
         def right(c) -> bool:       # FL calls a second one "FLEX #2"
             return re.sub(r"\s*#\d+$", "", c.name).strip() == plugin.name
 
-        for channel in self._pick(plugin, None, new_channels, right):
+        for channel in self._pick(plugin, None, new_channels, right, preset):
             index = channel.index
             if channel.plugin_name == LOADING:
                 raise PluginAddError(f"FL Studio couldn't finish loading {plugin.name}. Look at FL "
@@ -290,6 +313,18 @@ class PluginAdder:
                                  "Delete the last channel in the rack.")
         raise PluginAddError(self._nothing(entry))
 
+    def add_preset(self, preset: Path, kind: str, track: Optional[int] = None) -> Added:
+        """Add the plugin a preset file was saved from, with that preset. `track` for an effect."""
+        name = re.sub(r"[^ -~]|#", "", preset.stem).strip()[:40].strip() or "Preset"
+        try:
+            data = preset.read_bytes()
+        except OSError as exc:
+            raise PluginAddError(f"The preset file couldn't be read: {exc}. Nothing was added.") from exc
+        entry = Plugin(name, kind, "", (), preset, False)
+        if track is not None:
+            return self.add_effect(entry, track, data)
+        return self.add_instrument(entry, data)
+
     def _pick(self, plugin: Plugin, track: Optional[int], look, right, preset: Optional[bytes] = None) -> list:
         """Choose the plugin in the picker and wait. Gives what `look` finds,
         as soon as it is `right` or has had time to become so."""
@@ -301,16 +336,49 @@ class PluginAdder:
         if not self._until(lambda: not self._window.is_open(), 3):
             raise PluginAddError("FL Studio's plugin picker is already open. Nothing was added. "
                                  "Close it first.")
+        found = self._try(plugin, track, look, right, preset)
+        # About one time in a hundred FL takes the name and then does nothing. Try once more,
+        # but only if it is sure that nothing came of it.
+        if not found and not self._window.message() and not self._window.is_open():
+            if not self._nothing_comes(look):
+                return self._wait(look, right)
+            if self._window.message() or self._window.is_open():
+                return found
+            _log.info("%s didn't load, trying once more", plugin.name)
+            found = self._try(plugin, track, look, right, preset)
+            if len(found) > 1:
+                raise PluginAddError(f"FL Studio was slow, so {plugin.name} was added {len(found)} times. "
+                                     "Delete the ones you don't need.")
+        return found
+
+    def _nothing_comes(self, look) -> bool:
+        """True if FL goes on answering that nothing was added."""
+        end = time.monotonic() + LATE_S * self._pace
+        while time.monotonic() < end:
+            try:
+                if look():
+                    return False
+            except FLClientError:       # busy, so it may be loading after all
+                return False
+            time.sleep(0.15 * self._pace)
+        return True
+
+    def _try(self, plugin: Plugin, track: Optional[int], look, right, preset: Optional[bytes]) -> list:
         with temporary_entry(self._database, plugin, preset) as name:
             with self._window.in_front():
                 self._open(track)
                 if not self._until(self._window.is_open, 4):
                     raise PluginAddError(self._nothing(plugin))
                 time.sleep(0.15 * self._pace)
+                self._window.start_clean()
                 self._window.type(name)
                 time.sleep(0.25 * self._pace)
-                self._window.press(PickerWindow.ENTER)
-                self._until(lambda: not self._window.is_open(), 1)
+                # The first time after FL starts, it finds the name before it selects it,
+                # and ignores Enter until then.
+                for _ in range(5):
+                    self._window.press(PickerWindow.ENTER)
+                    if self._until(lambda: not self._window.is_open(), 1):
+                        break
             return self._wait(look, right)
 
     def _open(self, track: Optional[int]) -> None:
@@ -350,8 +418,11 @@ class PluginAdder:
                 break           # "There was a problem opening the plugin"
             if not found and time.monotonic() - start > NOTHING_HAPPENED_S * self._pace:
                 break
-        if self._window.is_open():
+        for _ in range(3):      # the first Escape can just clear the name
+            if not self._window.is_open():
+                break
             self._window.press(PickerWindow.ESCAPE)
+            time.sleep(0.3 * self._pace)
         return found
 
     def _until(self, ready, seconds: float) -> bool:

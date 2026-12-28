@@ -25,7 +25,7 @@ SCRIPT_NAME = "FL Tune Support"
 MAX_NOTES = 2000
 _KEY = SCRIPT_NAME[0]           # the menu jumps to the next name with this letter
 _SYSTEM_SCRIPTS = Path("System", "Config", "Piano roll scripts")
-_IDLE = ('"""FL Tune Support puts notes here for a moment when your AI app writes them.\n'
+IDLE = ('"""FL Tune Support puts notes here for a moment when your AI app writes them.\n'
          'Running it by hand does nothing."""\n')
 _NOTE_NAMES = ("C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B")
 
@@ -175,20 +175,25 @@ class PianoRoll:
 
     def read(self, channel: int, name: str) -> Score:
         """The notes of a channel (counted from 0) in the selected pattern."""
-        score = self._run(channel, name, None)
-        if score is None:       # FL 21's hint bar shows something else as soon as the mouse moves
-            score = self._run(channel, name, None)
+        score = self._look(channel, name)
         if score is None:
             raise PianoRollError("FL Studio didn't send the notes back. Leave the mouse still for a "
                                  "moment and try again. Nothing was changed.")
         return score
+
+    def _look(self, channel: int, name: str) -> Optional[Score]:
+        for _ in range(3):      # FL 21's hint bar can show something else first
+            score = self._run(channel, name, None)
+            if score is not None:
+                return score
+        return None
 
     def write(self, channel: int, name: str, notes: list[Note] | tuple[Note, ...]) -> Score:
         """Replace all of the channel's notes in the selected pattern; gives what FL has now."""
         if len(notes) > MAX_NOTES:
             raise PianoRollError(f"{len(notes)} notes are too many for one channel; the most is {MAX_NOTES}. "
                                  "Nothing was changed.")
-        score = self._run(channel, name, notes) or self._run(channel, name, None)
+        score = self._run(channel, name, notes) or self._look(channel, name)
         if score is None:
             raise PianoRollError("FL Studio didn't confirm the notes. Read them back before trying again.")
         if sorted((n.number, n.time) for n in score.notes) != sorted((n.number, n.time) for n in notes):
@@ -215,7 +220,7 @@ class PianoRoll:
             found = self._reply(token, reply_file)
             return None if found is None else Score(*found, pattern)
         finally:
-            for tidy in (lambda: script.write_text(_IDLE, encoding="ascii"),
+            for tidy in (lambda: script.write_text(IDLE, encoding="ascii"),
                          lambda: reply_file.unlink(missing_ok=True)):
                 try:
                     tidy()
@@ -236,6 +241,10 @@ class PianoRoll:
             raise PianoRollError("FL Studio's piano-roll menu isn't the one expected. Nothing was changed. "
                                  "Leave the mouse still for a moment and try again.")
         self._window.press_menu(RollWindow.RIGHT, *[ord(_KEY)] * self._presses(), RollWindow.ENTER)
+        if not self._client.over_midi:      # then there is no time to lose, see _hint_reply
+            self._chosen()
+
+    def _chosen(self) -> None:
         if not self._until(lambda: not self._window.menu_open(), 2):
             self._close_menu()
             raise PianoRollError("FL Studio's piano-roll menu didn't take the choice. Nothing was changed. Try again.")
@@ -255,23 +264,43 @@ class PianoRoll:
             time.sleep(0.1 * self._pace)
 
     def _reply(self, token: str, reply_file: Path) -> Optional[tuple[int, tuple[Note, ...]]]:
+        if self._client.over_midi:      # FL 21 is the one without files
+            return self._hint_reply(token)
         end = time.monotonic() + self._timeout * self._pace
-        use_file = not self._client.over_midi       # FL 21 is the one without files
         while time.monotonic() < end:
-            message = self._window.message()
-            if message:         # FL is stuck until it is closed
-                self._window.close_message()
-                raise PianoRollError(f"FL Studio showed a message ({message}) while running the notes script. "
-                                     "Read the notes back before trying again.")
+            self._refuse_message()
             try:
-                reply = reply_file.read_text() if use_file else self._client.get_hint()
-            except (OSError, FLClientError):
+                reply = reply_file.read_text()
+            except OSError:
                 reply = ""
             found = parse_reply(reply, token)
             if found is not None:
                 return found
             time.sleep(0.03)
         return None
+
+    def _hint_reply(self, token: str) -> Optional[tuple[int, tuple[Note, ...]]]:
+        """FL 21 shows the reply in its hint bar, and only for some 3 ms if the mouse rests on
+        the piano roll. So ask without a pause: FL answers the next request right after the
+        script, before it looks at the mouse again."""
+        end = time.monotonic() + min(2.0, self._timeout) * self._pace
+        while time.monotonic() < end:
+            try:
+                found = parse_reply(self._client.get_hint(), token)
+            except FLClientError:
+                break
+            if found is not None:
+                return found
+        self._refuse_message()
+        self._chosen()
+        return None
+
+    def _refuse_message(self) -> None:
+        message = self._window.message()
+        if message:             # FL is stuck until it is closed
+            self._window.close_message()
+            raise PianoRollError(f"FL Studio showed a message ({message}) while running the notes script. "
+                                 "Read the notes back before trying again.")
 
     def _until(self, ready, seconds: float) -> bool:
         end = time.monotonic() + seconds * self._pace

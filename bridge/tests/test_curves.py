@@ -97,8 +97,8 @@ def test_bad_curves_are_rejected(points, scale):
 
 
 @pytest.mark.parametrize("text,expected", [
-    ("250 Hz", (250.0, "Hz")), ("1.20 kHz", (1200.0, "Hz")), ("-6.0 dB", (-6.0, "dB")),
-    ("0.35 s", (350.0, "ms")), ("12ms", (12.0, "ms")), ("42", (42.0, "")),
+    ("250 Hz", (250.0, "Hz")), ("1.20 kHz", (1200.0, "Hz")), ("1.93k Hz", (1930.0, "Hz")), ("-6.0 dB", (-6.0, "dB")),
+    ("0.35 s", (350.0, "ms")), ("12ms", (12.0, "ms")), ("1.03 Secs", (1030.0, "ms")), ("42", (42.0, "")),
     ("4.0:1", (4.0, "")), ("Opto", None), ("", None),
 ])
 def test_parse_display(text, expected):

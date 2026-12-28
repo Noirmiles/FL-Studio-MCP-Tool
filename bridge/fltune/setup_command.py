@@ -52,9 +52,27 @@ def add_shortcut(target: Path, folder: Path) -> Path:
     return link
 
 
+def _run_on_mac(bridge_dir: Path) -> int:
+    from fltune import mac, piano_roll
+    try:
+        status.install_script(bridge_dir)
+        # FL's menu has to show the notes script before it is used the first time.
+        scripts = piano_roll.scripts_dir(bridge_dir)
+        scripts.mkdir(parents=True, exist_ok=True)
+        (scripts / f"{piano_roll.SCRIPT_NAME}.pyscript").write_text(piano_roll.IDLE, encoding="ascii")
+    except OSError as exc:
+        print(f"The FL Studio scripts weren't installed: {exc}", file=sys.stderr)
+        return 1
+    print(f"Installed the FL Studio script: {bridge_dir / status.SCRIPT_NAME}")
+    print(mac.NEXT_STEPS)
+    return 0
+
+
 def run(bridge_dir: Optional[Path] = None, start_menu: Optional[Path] = None) -> int:
     """Returns the exit code."""
     bridge_dir = bridge_dir or FLClient().bridge_dir
+    if sys.platform == "darwin":
+        return _run_on_mac(bridge_dir)
     start_menu = start_menu or Path(os.environ["APPDATA"]) / "Microsoft" / "Windows" / "Start Menu" / "Programs"
     try:
         status.install_script(bridge_dir)

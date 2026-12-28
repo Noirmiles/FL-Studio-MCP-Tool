@@ -18,6 +18,7 @@ import json
 import logging
 import os
 import re
+import sys
 import threading
 import time
 import uuid
@@ -25,12 +26,16 @@ from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Optional
 
+from fltune import fl_folder
 from fltune.sysex_link import SysExLink
 
 _log = logging.getLogger(__name__)
 
 
 def _get_midi():
+    if sys.platform == "darwin":
+        from fltune import midi_mac
+        return midi_mac
     from fltune import midi_out
     return midi_out
 
@@ -45,6 +50,11 @@ def undo_steps(before: str, after: str) -> int:
     """How many changes FL added to its undo list between two positions."""
     (a, _), (b, count) = undo_head(before), undo_head(after)
     return b - a if b >= a else b - a + count   # a full list starts over at 0
+
+
+def _shown(name: str, display: str) -> str:
+    """Distructor shows "Module 1: Mix volume: 50%". Without the name, that's 50%."""
+    return display[len(name) + 1:].strip() if name.strip() and display.startswith(name + ":") else display
 
 
 class FLClientError(Exception):
@@ -189,7 +199,7 @@ class Setting:
 
 @dataclass(frozen=True)
 class Peaks:
-    levels: list[float]     # by mixer track, 1.0 is 0 dB; silent tracks at the end are left out
+    levels: list[float]     # by mixer track, on FL's meter scale (see mix_check.to_db); silent tracks at the end are left out
     playing: bool
     position: float         # 0.0 .. 1.0 through the song or pattern
 
@@ -212,12 +222,12 @@ class MixerState:
     routing: list[RoutingInfo]
 
 
-DEFAULT_BRIDGE_SUBPATH = Path("Documents") / "Image-Line" / "FL Studio" / "Settings" / "Hardware" / "FLTune Support"
-
 # Default port name for the wake MIDI port. Windows MIDI typically
 # appends " 0" or " 1" to the loopMIDI port name. We match by prefix.
 DEFAULT_WAKE_PORT_PREFIX = "FLTune-Midi"
 _REWAKE_S = 0.5
+_ASK_AGAIN_S = 0.25     # over MIDI, how long to wait for an answer before asking again
+_ANSWERS_ONCE = 13      # from this script version, a repeated request isn't done twice
 
 # How long to wait for FL to answer over MIDI before using files instead.
 _PROBE_TIMEOUT_S = 1.0
@@ -227,8 +237,7 @@ def _default_bridge_dir() -> Path:
     override = os.environ.get("FLTUNE_BRIDGE_DIR")
     if override:
         return Path(override)
-    user = Path(os.environ.get("USERPROFILE", str(Path.home())))
-    return user / DEFAULT_BRIDGE_SUBPATH
+    return fl_folder.user_data() / "Settings" / "Hardware" / "FLTune Support"
 
 
 class FLClient:
@@ -236,7 +245,7 @@ class FLClient:
         self,
         bridge_dir: Optional[Path] = None,
         timeout_s: float = 5.0,
-        poll_interval_s: float = 0.025,
+        poll_interval_s: float = 0.002,
         wake_port_prefix: Optional[str] = None,
     ):
         self._bridge_dir = Path(bridge_dir) if bridge_dir else _default_bridge_dir()
@@ -260,6 +269,7 @@ class FLClient:
         # SysEx link, once FL has answered over it. Looked for again after
         # any timeout, since the user may have switched FL versions.
         self._link = None
+        self._answers_once = False
         self._link_checked = False
         self._link_lock = threading.Lock()
 
@@ -300,7 +310,7 @@ class FLClient:
                         index=p["index"],
                         name=p["name"],
                         value=p["value"],
-                        display=p.get("display", ""),  # back-compat
+                        display=_shown(p["name"], p.get("display", "")),  # back-compat
                     )
                     for p in resp.get("params", [])
                 ],
@@ -424,7 +434,7 @@ class FLClient:
                         index=int(p["index"]),
                         name=str(p.get("name", "")),
                         value=float(p["value"]),
-                        display=str(p.get("display", "")),
+                        display=_shown(str(p.get("name", "")), str(p.get("display", ""))),
                     )
                     for p in resp["params"]
                 ],
@@ -785,6 +795,28 @@ class FLClient:
         resp = self._request(payload)
         return int(resp["pattern"]), list(resp["before"]), list(resp["after"])
 
+    def time_signature(self, beats: int, beat_value: int) -> None:
+        """FL Studio 2026 only."""
+        self._request({"op": "time_signature", "beats": int(beats), "beat_value": int(beat_value)})
+
+    def playback_speed(self, speed: float) -> None:
+        self._request({"op": "playback_speed", "speed": float(speed)})
+
+    def armed_tracks(self) -> dict[int, str]:
+        """Each armed mixer track, and the file it records to."""
+        return {int(track): str(path) for track, path in self._request({"op": "armed_tracks"})["tracks"]}
+
+    def step_history(self, redo: bool) -> bool:
+        """One step in FL's own undo history. False if there was nothing to undo or redo."""
+        before = self.get_song_state().undo
+        self._request({"op": "step_history", "redo": bool(redo)})
+        deadline = time.monotonic() + 1.5
+        while self.get_song_state().undo == before:
+            if time.monotonic() > deadline:
+                return False
+            time.sleep(0.03)
+        return True
+
     def get_markers(self) -> list[str]:
         return [str(n) for n in self._request({"op": "get_markers"})["names"]]
 
@@ -802,12 +834,26 @@ class FLClient:
         resp = self._request(payload)
         return str(resp["name"]), int(resp["count"])
 
+    def preset_names(self, track: int, slot: int, expect_plugin: str, first: int) -> list[str]:
+        """The names of up to a hundred presets from `first` on, without loading any."""
+        return [str(n) for n in self._request({"op": "preset_names", "track": int(track), "slot": int(slot),
+                                               "expect_plugin": expect_plugin, "first": int(first)})["names"]]
+
     def play_note(self, channel: int, note: int, velocity: int, expect_name: str) -> None:
         """Velocity 0 lets the note go."""
         self._request({"op": "play_note", "channel": int(channel), "note": int(note),
                        "velocity": int(velocity), "expect_name": expect_name})
 
     # --- channel rack ----------------------------------------------------
+
+    def api(self, module: str, function: str, *args: object) -> object:
+        """Call one of FL Studio's own scripting functions."""
+        return self._request({"op": "api", "module": module, "function": function, "args": list(args)}).get("result")
+
+    def api_names(self, module: str, starts_with: str = "") -> object:
+        """A module's functions, or the constants in `midi` with their values."""
+        got = self._request({"op": "api", "module": module, "starts_with": starts_with})
+        return got["constants"] if module == "midi" else got["functions"]
 
     def get_channel_rack(self) -> list[ChannelStrip]:
         resp = self._request({"op": "get_channel_rack"})
@@ -928,10 +974,12 @@ class FLClient:
             probe = uuid.uuid4().hex
             text = json.dumps({"op": "get_info", "id": probe})
             try:
-                answered = link.request(probe[:8], text, _PROBE_TIMEOUT_S) is not None
-            except OSError:
-                answered = False
-            if answered:
+                answer = link.request(probe[:8], text, _PROBE_TIMEOUT_S, _PROBE_TIMEOUT_S * 0.4)
+                info = json.loads(answer) if answer else None
+            except (OSError, ValueError):
+                info = None
+            if info:
+                self._answers_once = info.get("script_version", 0) >= _ANSWERS_ONCE
                 self._link = link
             else:
                 link.close()
@@ -945,8 +993,12 @@ class FLClient:
 
     def _request_sysex(self, link, payload: dict) -> dict:
         req_id = uuid.uuid4().hex
+        # FL 21 loses a message now and then. Asking again is safe for readings, and for
+        # changes once FL's script knows not to do the same request twice.
+        again = self._answers_once or str(payload.get("op", "")).startswith("get_")
         try:
-            raw = link.request(req_id[:8], json.dumps(dict(payload, id=req_id)), self._timeout)
+            raw = link.request(req_id[:8], json.dumps(dict(payload, id=req_id)), self._timeout,
+                               _ASK_AGAIN_S if again else None)
         except OSError as exc:
             self._drop_link()
             raise FLClientError(f"Could not send to FL Studio over MIDI: {exc}") from exc
@@ -1006,6 +1058,7 @@ class FLClient:
 
         deadline = time.monotonic() + self._timeout
         rewake = time.monotonic() + _REWAKE_S
+        soon = time.monotonic() + 0.25
         try:
             while time.monotonic() < deadline:
                 if resp_path.exists():
@@ -1015,7 +1068,8 @@ class FLClient:
                     # for a moment). It never runs the same request twice.
                     self._send_wake(req_id)
                     rewake += _REWAKE_S
-                time.sleep(self._poll)
+                # FL answers most requests within a few ms. Look less often while it is busy.
+                time.sleep(self._poll if time.monotonic() < soon else max(self._poll, 0.02))
             self._drop_link()
             raise FLClientError(
                 f"Timed out after {self._timeout}s waiting for FL response. "
@@ -1117,14 +1171,14 @@ class FLClient:
         # retry briefly if the body is missing it, or if Windows won't let us
         # open the file while it is being written.
         raw, locked = "", None
-        for _ in range(20):  # ~200ms of retries at 10ms each
+        for _ in range(200):  # ~200ms of retries at 1ms each
             try:
                 raw, locked = resp_path.read_text(encoding="utf-8"), None
             except OSError as exc:
                 locked = exc
             if raw.endswith("\n"):
                 break
-            time.sleep(0.010)
+            time.sleep(0.001)
         if locked is not None and not raw:
             self._safe_unlink(resp_path)
             raise FLClientError(f"Could not read response file: {locked}") from locked

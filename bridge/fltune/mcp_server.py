@@ -9,6 +9,7 @@ Callers see FL's own numbering: slots 1-10, and pan from -1 to 1.
 import functools
 import logging
 import math
+import os
 import random
 import re
 import sys
@@ -16,6 +17,7 @@ import threading
 import time
 from dataclasses import replace
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any, Callable, Literal, Optional
 
 from mcp.server import MCPServer
@@ -23,33 +25,45 @@ from mcp.server.mcpserver.exceptions import ToolError
 from mcp.types import ToolAnnotations
 from pydantic import BaseModel, Field
 
-from fltune import error_log, mix_notes, samples, setup_command, status
+from fltune import (
+    error_log, extra_tools, go_to, mac, midi_file, note_edits, mix_notes, my_notes, research, samples, serato, setup_command,
+    status, tool_list,
+)
 from fltune.automation import MAX_POINTS, Automation, shaped
-from fltune.curves import Physical
-from fltune.export import Exporter, Render
+from fltune.curves import Choice, Physical
+from fltune.export import Exporter, Render, safe_name
 from fltune.fl_client import ChannelStrip, FLClient, FLClientError, TrackInfo
 from fltune.fl_files import Point
 from fltune.fl_menus import LIMITER, FLMenus, MenuError
-from fltune.mix_check import LevelWatch, check as check_levels
+from fltune.mix_check import LevelWatch, check as check_levels, headroom_plan
 from fltune.piano_roll import MAX_NOTES, Note, PianoRoll, PianoRollError, Score, pitch_name, pitch_number
 from fltune.playlist import MAX_BAR, Playlist, Song
-from fltune.plugin_adder import PluginAddError, PluginAdder
+from fltune.plugin_adder import PATCHER, PluginAddError, PluginAdder
 from fltune.plugin_library import (
     EFFECT, INSTRUMENT, Plugin, PluginLibrary, database_dir, engineer_gear as gear_in_notes, engineers_using,
 )
+from fltune.presets import PresetLibrary, patch_folders
 from fltune.project_file import AUTOMATION, Clip
 from fltune.safety import INSTRUMENT_SLOT, SafetyLayer
 
-SCRIPT_VERSION = 10   # must match fltune/fl/device_fltune.py
-MAX_WAV_SECONDS = 600
+SCRIPT_VERSION = 13   # must match fltune/fl/device_fltune.py
+MAX_LISTEN_S = 60        # one call of audio_to_notes; longer files go in parts
 EXPORT_WAIT_S = 40      # AI apps give up on a tool that takes much longer
 EQ_BANDS = ("low", "mid", "high")
 _DEFAULT_NAME = re.compile(r"^(Insert|Track) \d+$")
+
+READ_ONLY = "FLTUNE_READ_ONLY"      # set to 1, the AI can look at the project but never change it
+# These don't change the project, so they work even then.
+_HARMLESS = {"transport", "watch_levels", "play_note", "export_song", "export_midi", "show_in_fl", "import_research"}
+_LOCKED = ("Changes are switched off in this server's settings (FLTUNE_READ_ONLY). Tell the user what you would change instead.")
+_CHANGES_OFF = "Changes are switched off, so nothing was changed. If the user asks for a change, call allow_changes first."
 
 _NO_PORT = (
     "The FLTune-Midi port was not found. Start loopMIDI, make sure it has a port "
     "named FLTune-Midi, then restart FL Studio."
 )
+_OTHER_PROJECT = ("Another project was opened since the last change, so changes made before that can't be undone "
+                  "from here. There is nothing to undo in this one.")
 _OLD_SCRIPT = (
     "The FLTune Support script in FL Studio is out of date. Restart FL Studio "
     "to load the new one. If that doesn't help, run: fl-studio-mcp-tool setup"
@@ -75,12 +89,19 @@ Tools for mixing in FL Studio. Call fl_status first if anything fails.
   watch_levels finish. It starts playback, so say so first.
 - Each changing call is one undo step. undo_last restores the values from before
   the change, even if the user has since moved the same control by hand.
+- Before you choose settings for a mix, call search_mix_notes for that sound and style
+  ("rap lead vocal compression", "808 and kick"), and use its values as the starting point.
+  Then fit them to this song. Effect presets don't know the song, so don't mix with them
+  unless the user asks; presets are for finding instrument sounds.
 - You cannot hear the mix. analyze_audio gives measurements only; ask the user
   how a change sounds, and make small changes they can judge.
-- To add a plugin: find_plugins by what it should do ("remove clicks"), prefer a
-  specific tool over a general one, then add_effect or add_instrument with the
-  exact name. Add one or two at a time and read the new plugin's parameters
+- Other tools: more_tools names them and gives their arguments. Run them with
+  run_reading_tool or run_tool. Tools named below may be among those.
+- To add a plugin: find_plugins by what it should do ("remove clicks"), use one from
+  go_to unless the user or the notes say otherwise, then add_effect or add_instrument
+  with the exact name. Add one or two at a time and read the new plugin's parameters
   before changing them. Don't add what a plugin already on the track can do.
+- Research for the user goes into import_research's template, one note a subject.
 - remove_effect and remove_channel delete. Ask first unless the user asked for it.
 - The arrangement: get_playlist, then edit_playlist and insert_bars. For an intro,
   insert_bars(1, 4), then loop a part's clips there. To play that part through other
@@ -102,6 +123,10 @@ Tools for mixing in FL Studio. Call fl_status first if anything fails.
   set_step_details.
 - "Pump" or "duck to the kick" is sidechain. Trigger it from the kick's own mixer
   track; a whole drum bus also ducks on hats and snares.
+- watch_levels finish with master_target_db plans volumes for headroom. "Sounds like this
+  song": compare_reference. "The vocal gets lost": check_masking on two exports.
+- A sound as notes: find_key_and_tempo, then audio_to_notes. Say it is an estimate.
+- record only when the user asked to be recorded, and tell them just before it starts.
 - Never save the project yourself. If get_playlist asks for a save, ask the user.
 - If something keeps failing, offer get_error_report for a bug report.
 - The order of effects matters: new ones go in the next free slot, after the
@@ -116,8 +141,16 @@ EXPECTED = (FLClientError, MenuError, PianoRollError, PluginAddError, ValueError
 
 class ParamChange(BaseModel):
     index: int = Field(ge=0, description="Parameter index from get_plugin_params")
-    value: float = Field(description="0 to 1, or a real value when unit is given")
+    value: Optional[float] = Field(None, description="0 to 1, or a real value when unit is given")
     unit: Optional[str] = Field(None, description="Hz, kHz, dB, ms, s or %; omit for 0 to 1")
+    choice: Optional[str] = Field(None, max_length=100, description=(
+        "Instead of value, for a menu or switch: the text it should show, such as 'Low shelf' or 'On'"))
+
+    def wanted(self):
+        """What the safety layer should write."""
+        if self.choice is not None:
+            return Choice(self.choice)
+        return self.value if self.unit is None else Physical(self.value, self.unit)
 
 
 class AutomationPoint(BaseModel):
@@ -158,7 +191,28 @@ class NoteChange(BaseModel):
     start: float = Field(ge=0, le=8000, description="Beats from the start of the pattern; the first beat is 0")
     length: float = Field(gt=0, le=8000, description="Length in beats: 1 is a quarter note in 4/4")
     velocity: float = Field(0.78, ge=0, le=1)
-    slide: bool = False
+    slide: bool = Field(False, description="Bend the notes playing at the time to this pitch (FL instruments only)")
+    portamento: bool = Field(False, description="Glide here from the note before, for 808s")
+    pan: Optional[float] = Field(None, ge=-1, le=1)
+    release: Optional[float] = Field(None, ge=0, le=1)
+    cutoff: Optional[float] = Field(None, ge=0, le=1, description="Filter cutoff (mod X); 0.5 is neutral")
+    resonance: Optional[float] = Field(None, ge=0, le=1, description="Filter resonance (mod Y); 0.5 is neutral")
+    fine_pitch_cents: Optional[int] = Field(None, ge=-1200, le=1200, description="In steps of 10")
+
+
+def _note(pitch: int, n: NoteChange, ppq: int) -> Note:
+    return Note(pitch, round(n.start * ppq), max(1, round(n.length * ppq)), n.velocity,
+                pan=None if n.pan is None else (n.pan + 1) / 2, release=n.release, fcut=n.cutoff, fres=n.resonance,
+                pitchofs=None if n.fine_pitch_cents is None else round(n.fine_pitch_cents / 10),
+                slide=n.slide, porta=n.portamento)
+
+
+def _note_extras(n: Note) -> dict:
+    """What isn't as FL sets it for a new note."""
+    extras = {"pan": None if n.pan is None else round(n.pan * 2 - 1, 2), "release": n.release, "cutoff": n.fcut,
+              "resonance": n.fres, "fine_pitch_cents": (n.pitchofs or 0) * 10}
+    usual = {"pan": 0, "fine_pitch_cents": 0}
+    return {k: round(v, 2) for k, v in extras.items() if v is not None and abs(v - usual.get(k, 0.5)) > 0.004}
 
 
 def _notes_view(score: Score, limit: int = MAX_NOTES) -> dict:
@@ -168,6 +222,7 @@ def _notes_view(score: Score, limit: int = MAX_NOTES) -> dict:
     return {"pattern": score.pattern, "count": len(notes), "notes": [
         {"pitch": n.number, "note": pitch_name(n.number), "start": beats(n.time), "length": beats(n.length),
          "velocity": round(n.velocity or 0, 3), **({"slide": True} if n.slide else {}),
+         **({"portamento": True} if n.porta else {}), **_note_extras(n),
          **({"muted": True} if n.muted else {})} for n in notes[:limit]]}
 
 
@@ -234,15 +289,10 @@ def _capture_and_analyze(seconds: float) -> dict:
         Path(box["path"]).unlink(missing_ok=True)
 
 
-def _analyze_file(wav_path: str) -> dict:
-    import soundfile
+def _analyze_file(path: str) -> dict:
     from fltune.audio.analyzer import analyze_wav
-    path = Path(wav_path)
-    if path.suffix.lower() != ".wav" or not path.is_file():
-        raise ToolError(f"Not a WAV file: {wav_path}")
-    if soundfile.info(str(path)).duration > MAX_WAV_SECONDS:
-        raise ToolError(f"WAV is longer than {MAX_WAV_SECONDS // 60} minutes")
-    return analyze_wav(path)
+    from fltune.audio.files import sound_file
+    return analyze_wav(sound_file(path))
 
 
 def _plugin_view(p: Plugin) -> dict:
@@ -255,25 +305,41 @@ def build_server(client: Optional[FLClient] = None, require_wake: bool = True,
                  library: Optional[PluginLibrary] = None,
                  adder: Optional[PluginAdder] = None, roll: Optional[PianoRoll] = None,
                  menus: Optional[FLMenus] = None, playlist: Optional[Playlist] = None,
-                 sounds: Optional[samples.SampleLibrary] = None, exporter: Optional[Exporter] = None) -> MCPServer:
+                 sounds: Optional[samples.SampleLibrary] = None, exporter: Optional[Exporter] = None,
+                 preset_files: Optional[PresetLibrary] = None) -> MCPServer:
     client = client if client is not None else FLClient()
     library = library if library is not None else PluginLibrary(database_dir(client.bridge_dir))
+    if not mac.WINDOWS:
+        menus = menus if menus is not None else FLMenus(client, mac.NoWindow())
+        adder = adder if adder is not None else PluginAdder(client, library.database, mac.NoWindow())
+        roll = roll if roll is not None else mac.MacPianoRoll(client)
     adder = adder if adder is not None else PluginAdder(client, library.database)
     menus = menus if menus is not None else FLMenus(client)
     playlist = playlist if playlist is not None else Playlist(client, menus)
     sounds = sounds if sounds is not None else samples.SampleLibrary()
     exporter = exporter if exporter is not None else Exporter(client, menus)
+    if preset_files is None:
+        preset_files = PresetLibrary(
+            lambda: patch_folders(samples.browser_folders(), client.bridge_dir.parents[2]),
+            lambda name: next((kind for kind in (EFFECT, INSTRUMENT) if library.get(name, kind)), None))
     automation = Automation(client, menus, playlist)
-    safety = SafetyLayer(client, roll=roll)
+    safety = SafetyLayer(client, roll=roll, project_name=lambda: menus.window.project_title())
     lock = threading.Lock()   # tools run on worker threads; FL gets one at a time
     automated: set[int] = set()     # channels of the automation clips we made
+    chopped: dict[str, str] = {}    # the file chop_sample loaded, by channel name
+    signature: list[tuple[int, int]] = []       # the time signature we set, which FL can't tell us
+    taking: list[tuple] = []    # when a recording began: where FL's undo list stood, files, armed tracks, if it has sound
     watch: list[dict] = []      # the running level watch, and whether it started playback
+    no_port = _NO_PORT if mac.WINDOWS else mac.NO_PORT
+    locked = os.environ.get(READ_ONLY, "").strip().lower() in ("1", "true", "yes", "on")
+    limits = {"read_only": locked, "locked": locked}
+    tools: dict[str, Callable] = {}
     server = MCPServer("fl-studio-mcp-tool", title="FL Tune Support",
-                       instructions=INSTRUCTIONS, log_level="WARNING")
+                       instructions=INSTRUCTIONS + ("" if mac.WINDOWS else mac.INSTRUCTIONS), log_level="WARNING")
 
     def check_wake() -> None:
         if require_wake and not client.ensure_wake():
-            raise ToolError(_NO_PORT)
+            raise ToolError(no_port)
 
     def explain(exc: Exception) -> ToolError:
         return ToolError(_OLD_SCRIPT if "unknown op" in str(exc) else str(exc))
@@ -283,6 +349,10 @@ def build_server(client: Optional[FLClient] = None, require_wake: bool = True,
             @functools.wraps(fn)
             def run(*args, **kwargs):
                 try:
+                    if fn.__name__ in mac.WINDOWS_ONLY and not mac.WINDOWS:
+                        raise ToolError(mac.NOT_YET.format(fn.__name__))
+                    if limits["read_only"] and annotations is not _READ and fn.__name__ not in _HARMLESS:
+                        raise ToolError(_LOCKED if limits["locked"] else _CHANGES_OFF)
                     if not uses_fl:
                         return fn(*args, **kwargs)
                     with lock:
@@ -300,8 +370,16 @@ def build_server(client: Optional[FLClient] = None, require_wake: bool = True,
                 except Exception as exc:  # noqa: BLE001
                     error_log.failed(fn.__name__, kwargs, exc, isinstance(exc, EXPECTED))
                     raise explain(exc) from exc
+            tools[fn.__name__] = fn
             return server.tool(annotations=annotations)(run)
         return wrap
+
+    def read_resource(name: str) -> Any:
+        """What a reading tool says, for apps that show it without a tool call."""
+        with lock:
+            if name != "fl_status":
+                check_wake()
+            return tools[name]()
 
     def find_track(track: int) -> TrackInfo:
         for t in client.get_all_tracks():
@@ -405,7 +483,7 @@ def build_server(client: Optional[FLClient] = None, require_wake: bool = True,
     def image_view(track: int) -> dict:
         def now(what: str) -> float:
             return client.control(what, track).after
-        return {"stereo_separation": round(now("stereo"), 3), "swap_channels": bool(now("swap")),
+        return {"armed": bool(now("arm")), "stereo_separation": round(now("stereo"), 3), "swap_channels": bool(now("swap")),
                 "invert_polarity": bool(now("invert")), "effects_on": bool(now("effects"))}
 
     # --- reading ---------------------------------------------------------
@@ -421,7 +499,7 @@ def build_server(client: Optional[FLClient] = None, require_wake: bool = True,
                             "Studio once so it makes its folders, run fl-studio-mcp-tool setup, "
                             "then restart FL Studio.")
             if require_wake and not client.ensure_wake():
-                return down(_NO_PORT)
+                return down(no_port)
             try:
                 info = client.get_info()
             except FLClientError as exc:
@@ -511,24 +589,29 @@ def build_server(client: Optional[FLClient] = None, require_wake: bool = True,
 
     @tool(_READ, uses_fl=False)
     def find_plugins(query: str = "", kind: Literal["effect", "instrument"] = "effect",
-                     limit: int = 12, rescan: bool = False) -> dict[str, Any]:
-        """Search the user's installed plugins by job, name or maker.
+                     limit: int = 6, rescan: bool = False) -> dict[str, Any]:
+        """The user's plugins for a job, best first: "de-esser", "remove clicks", "warm tape". Also finds names and makers.
 
-        Say what the plugin should do ("remove clicks", "warm tape", "de-esser").
-        Without a query, counts the plugins for each job. in_notes_about names the
-        engineers whose bundled notes mention that plugin or the hardware it copies.
-        rescan reads FL Studio's list again; if a new plugin is still missing, the
-        user has to run Find installed plugins in FL's Plugin Manager."""
+        go_to has the ones to reach for: chosen by the user's own research, then what is
+        widely used, then FL Studio's own. Without a query, gives go_to for every job.
+        rescan reads FL Studio's list again; if a new plugin is still missing, the user
+        has to run Find installed plugins in FL's Plugin Manager."""
         plugins = library.rescan() if rescan else library.plugins()
         if not plugins:
             raise ToolError(f"FL Studio's plugin list wasn't found in {library.database}. Open FL "
                             "Studio's Plugin Manager and click Find installed plugins.")
         if not query.strip():
             return {"kind": kind, "installed": len(library.families(kind)),
-                    "by_job": library.job_counts(kind)}
+                    "go_to": {job: [c["plugin"] for c in best] for job, best in go_to.short_list(library, kind).items()}}
         found = library.search(query, kind)
-        return {"plugins": [_plugin_view(p) for p in found[:max(1, limit)]], "matching": len(found),
-                "jobs_to_search": library.jobs_matching(query, kind)}
+        wanted = library.jobs_matching(query, kind)
+        named = go_to.job_named(query)
+        jobs = [named] if named in go_to.jobs(kind) else wanted[:3]
+        best = go_to.short_list(library, kind, jobs)
+        first = {c["plugin"] for picks in best.values() for c in picks}
+        return {**({"go_to": best} if best else {}),
+                "others": [_plugin_view(p) for p in found if p.name not in first][:max(1, limit)],
+                "matching": len(found), "jobs_to_search": wanted}
 
     @tool(_READ, uses_fl=False)
     def engineer_gear(engineer: str) -> dict[str, Any]:
@@ -549,10 +632,15 @@ def build_server(client: Optional[FLClient] = None, require_wake: bool = True,
 
         Pass track and slot for an effect, or channel for an instrument. `plugin` is
         the name shown there; nothing is written if another plugin is there now.
-        One undo step."""
+        One undo step. For a menu, pass `choice`: it is turned until it shows that
+        text, which can be heard if the song plays."""
         if not changes:
             raise ToolError("changes must not be empty")
         for c in changes:
+            if (c.value is None) == (c.choice is None) or c.choice is not None and (c.unit or not c.choice.strip()):
+                raise ToolError(f"Pass either a value or a choice for parameter {c.index}")
+            if c.choice is not None:
+                continue
             if c.unit is None:
                 unit_range(f"value for parameter {c.index}", c.value)
             elif not math.isfinite(c.value):
@@ -564,8 +652,7 @@ def build_server(client: Optional[FLClient] = None, require_wake: bool = True,
         safety.log.begin_group(f"{len(changes)} setting(s) on {actual}")
         try:
             batch = safety.set_params(
-                [(c.index, c.value if c.unit is None else Physical(c.value, c.unit))
-                 for c in changes],
+                [(c.index, c.wanted()) for c in changes],
                 track=at, slot=fl_slot, settle=True,
             )
         finally:
@@ -581,6 +668,19 @@ def build_server(client: Optional[FLClient] = None, require_wake: bool = True,
         }
 
     @tool(_WRITE)
+    def list_choices(plugin: str, parameter: int, track: Optional[int] = None, slot: Optional[int] = None,
+                     channel: Optional[int] = None) -> dict[str, Any]:
+        """What a plugin's menu or switch can be set to, such as an EQ band's types.
+
+        Plugins don't say, so this turns the control from end to end and puts it back,
+        which takes a few seconds and can be heard if the song plays."""
+        at, fl_slot, actual, where = locate(track, slot, channel)
+        if actual.strip().lower() != plugin.strip().lower():
+            raise ToolError(f"That is {actual}, not {plugin}. Nothing was changed.")
+        found = list(safety.choices(at, fl_slot, actual, parameter))
+        return {"plugin": actual, **where, "parameter": parameter, "choices": found[:60], "found": len(found)}
+
+    @tool(_WRITE)
     def add_effect(track: int, plugin: str) -> dict[str, Any]:
         """Add an installed effect to a mixer track, in the next free slot.
 
@@ -594,9 +694,12 @@ def build_server(client: Optional[FLClient] = None, require_wake: bool = True,
         except PluginAddError as exc:
             raise ToolError(str(exc)) from exc
         safety.record_added_effect(track, added.slot, added.plugin_name)
-        return {"added": added.plugin_name, "track": track, "slot": added.slot + 1,
-                "plugins": [{"slot": s.slot + 1, "plugin": s.plugin_name}
-                            for s in client.get_track_chain(track)]}
+        out = {"added": added.plugin_name, "track": track, "slot": added.slot + 1,
+               "plugins": [{"slot": s.slot + 1, "plugin": s.plugin_name}
+                           for s in client.get_track_chain(track)]}
+        if added.plugin_name == PATCHER != chosen.name:
+            out["note"] = f"FL Studio put {chosen.name} inside a new Patcher, the only place it works."
+        return out
 
     @tool(_WRITE)
     def add_instrument(plugin: str) -> dict[str, Any]:
@@ -629,13 +732,13 @@ def build_server(client: Optional[FLClient] = None, require_wake: bool = True,
                   muted: Optional[bool] = None, soloed: Optional[bool] = None,
                   volume_db: Optional[float] = None, stereo_separation: Optional[float] = None,
                   swap_channels: Optional[bool] = None, invert_polarity: Optional[bool] = None,
-                  effects_on: Optional[bool] = None) -> dict[str, Any]:
+                  effects_on: Optional[bool] = None, armed: Optional[bool] = None) -> dict[str, Any]:
         """Change a mixer track's volume (volume_db, or volume from 0 to 1), pan
         (-1 to 1), mute, solo or stereo image.
 
         stereo_separation is FL's knob from -1 to 1: below 0 is wider, 1 is mono.
-        effects_on False bypasses all of the track's effects, to compare. get_track shows
-        these. Only what you pass changes. One undo step."""
+        effects_on False bypasses all of the track's effects, to compare. armed makes the
+        track record its input when recording starts. get_track shows these. Only what you pass changes. One undo step."""
         steps: list[tuple[str, Callable[[], None]]] = []
         if volume is not None:
             unit_range("volume", volume)
@@ -654,7 +757,8 @@ def build_server(client: Optional[FLClient] = None, require_wake: bool = True,
         if stereo_separation is not None and not -1.0 <= stereo_separation <= 1.0:
             raise ToolError(f"stereo_separation must be between -1 and 1, got {stereo_separation}")
         for what, label, value in (("stereo", "stereo separation", stereo_separation), ("swap", "left and right", swap_channels),
-                                   ("invert", "polarity", invert_polarity), ("effects", "effects", effects_on)):
+                                   ("invert", "polarity", invert_polarity), ("effects", "effects", effects_on),
+                                   ("arm", "recording", armed)):
             if value is not None:
                 steps.append((label, functools.partial(safety.control, what, f"{label} on track {track}", track,
                                                        value=float(value))))
@@ -928,8 +1032,7 @@ def build_server(client: Optional[FLClient] = None, require_wake: bool = True,
         found = named_channel(channel, name)
         pitches = [pitch_number(n.pitch) for n in notes]
         before = safety.read_notes(channel - 1, found.name)
-        new = [Note(pitch, round(n.start * before.ppq), max(1, round(n.length * before.ppq)), n.velocity,
-                    slide=n.slide) for pitch, n in zip(pitches, notes)]
+        new = [_note(pitch, n, before.ppq) for pitch, n in zip(pitches, notes)]
         kept = list(before.notes) if mode == "add" else []
         after = safety.write_notes(channel - 1, found.name, before, kept + new)
         return {"channel": channel, "name": found.name, "count_before": len(before.notes), **_notes_view(after)}
@@ -937,25 +1040,62 @@ def build_server(client: Optional[FLClient] = None, require_wake: bool = True,
     @tool(_WRITE)
     def edit_notes(channel: int, name: str, transpose: int = 0, quantize: Optional[float] = None,
                    strength: float = 1.0, velocity_scale: float = 1.0, humanize: float = 0.0,
-                   from_beat: float = 0.0, to_beat: Optional[float] = None) -> dict[str, Any]:
+                   from_beat: float = 0.0, to_beat: Optional[float] = None,
+                   only_pitches: Optional[list[int | str]] = None,
+                   action: Literal["change", "delete", "repeat", "strum", "chop", "glue"] = "change",
+                   amount: Optional[float] = None) -> dict[str, Any]:
         """Change the notes a channel already has in the selected pattern. One undo step.
 
         transpose is in semitones (12 is an octave). quantize moves note starts to a grid
         in beats (0.25 is a sixteenth in 4/4), all the way at strength 1. humanize, 0 to 1,
         loosens timing and velocity a little. Only notes that start from from_beat up to,
-        but not including, to_beat are changed."""
+        but not including, to_beat are changed, and with only_pitches (["C5", 62]) only those.
+
+        The other actions go alone, with amount: delete; repeat copies the stretch up to to_beat
+        amount times after itself; strum starts each chord's notes amount beats apart, low to high
+        (negative: high to low); chop cuts notes into pieces of amount beats; glue joins notes of
+        the same pitch with gaps up to amount beats."""
         if quantize is not None and not 0.01 <= quantize <= 64:
             raise ToolError("quantize must be between 0.01 and 64 beats")
         unit_range("strength", strength)
         unit_range("humanize", humanize)
         if not 0 <= velocity_scale <= 10:
             raise ToolError("velocity_scale must be between 0 and 10")
+        try:
+            pitches = None if only_pitches is None else {pitch_number(p) for p in only_pitches}
+        except ValueError as exc:
+            raise ToolError(str(exc)) from exc
+        if action != "change":
+            if transpose or quantize is not None or velocity_scale != 1 or humanize:
+                raise ToolError(f"{action} goes alone. Use a second call for the rest")
+            if action == "repeat" and (to_beat is None or to_beat <= from_beat):
+                raise ToolError("Pass to_beat: where the stretch to repeat ends")
+            amount = amount if amount is not None else {"repeat": 1, "strum": 0.05, "chop": 0.25}.get(action, 0)
+            if not {"repeat": 1 <= amount <= 64 and amount == int(amount), "strum": 0.005 <= abs(amount) <= 1,
+                    "chop": 0.03 <= amount <= 64, "glue": 0 <= amount <= 64}.get(action, True):
+                raise ToolError(f"{amount} is not a usable amount for {action}. Repeat takes 1 to 64 whole times; strum up to 1, "
+                                "chop 0.03 to 64 and glue 0 to 64 beats")
         found = named_channel(channel, name)
         before = safety.read_notes(channel - 1, found.name)
         ppq = before.ppq
 
+        def meant(n: Note) -> bool:
+            return (n.time >= from_beat * ppq and (to_beat is None or n.time < to_beat * ppq)
+                    and (pitches is None or n.number in pitches))
+        if action != "change":
+            chosen = [n for n in before.notes if meant(n)]
+            ticks = round(amount * ppq)
+            new = {"delete": lambda: [], "strum": lambda: note_edits.strum(chosen, ticks),
+                   "chop": lambda: note_edits.chop(chosen, max(1, ticks)), "glue": lambda: note_edits.glue(chosen, ticks),
+                   "repeat": lambda: note_edits.repeat(chosen, round(from_beat * ppq), round((to_beat - from_beat) * ppq),
+                                                       int(amount))}[action]() if chosen else []
+            if sorted(new, key=repr) == sorted(chosen, key=repr):
+                return {"channel": channel, "name": found.name, "changed": 0, **_notes_view(before)}
+            after = safety.write_notes(channel - 1, found.name, before, [n for n in before.notes if not meant(n)] + new)
+            return {"channel": channel, "name": found.name, "changed": len(chosen), **_notes_view(after)}
+
         def edited(n: Note) -> Note:
-            if n.time < from_beat * ppq or to_beat is not None and n.time >= to_beat * ppq:
+            if not meant(n):
                 return n
             start = float(n.time)
             if quantize is not None:
@@ -997,26 +1137,149 @@ def build_server(client: Optional[FLClient] = None, require_wake: bool = True,
             {"to_track": r.dst, "level": round(r.level, 4) if r.level_known else None}
             for r in client.get_routing(from_track)]}
 
+    def marker_position(name: str) -> int:
+        """Where a time marker is, in ticks. FL gives only the names, in order, so this visits each one."""
+        names = client.get_markers()
+        wanted = name.strip().lower()
+        found = ([i for i, n in enumerate(names) if n.strip().lower() == wanted]
+                 or [i for i, n in enumerate(names) if wanted and wanted in n.lower()])
+        if not found:
+            raise ToolError(f"There is no marker {name!r}. " + (f"There are: {', '.join(names[:40])}" if names else "The song has none"))
+        places = set()
+        for _ in names:
+            client.api("arrangement", "jumpToMarker", 1, False)
+            places.add(int(client.api("transport", "getSongPos", 2)))
+        if len(places) != len(names):
+            raise ToolError("FL Studio didn't show where the markers are. Pass bar instead")
+        return sorted(places)[found[0]]
+
     @tool(_WRITE)
     def transport(action: Literal["play", "stop", "go_to"], bar: Optional[float] = None,
-                  mode: Optional[Literal["song", "pattern"]] = None) -> dict[str, Any]:
-        """Start or stop playback, or jump to a bar.
+                  mode: Optional[Literal["song", "pattern"]] = None, marker: Optional[str] = None) -> dict[str, Any]:
+        """Start or stop playback, or jump to a bar or a time marker.
 
-        With play or go_to, `bar` is where to go: 1 is the start. `mode` song plays the
-        playlist, pattern only the selected pattern."""
-        if action == "go_to" and bar is None:
-            raise ToolError("Pass the bar to go to")
+        With play or go_to, `bar` is where to go: 1 is the start; or pass `marker`, such as "Drop".
+        `mode` song plays the playlist, pattern only the selected pattern."""
+        if action == "go_to" and bar is None and marker is None:
+            raise ToolError("Pass the bar or marker to go to")
+        if marker is not None and (bar is not None or mode == "pattern" or action == "stop"):
+            raise ToolError("marker goes with play or go_to, without a bar, and in song mode")
         if bar is not None and not 1 <= bar <= MAX_BAR:
             raise ToolError(f"bar must be between 1 and {MAX_BAR}")
         if action == "stop":
             client.transport_stop()
-        if mode is not None:
-            client.control("song_mode", value=int(mode == "song"))
+        if mode is not None or marker is not None:
+            client.control("song_mode", value=int(mode != "pattern"))
+        if marker is not None:
+            client.control("position", value=marker_position(marker))
         if bar is not None:
             client.control("position", value=round((bar - 1) * client.get_song_state().ticks_per_bar))
         if action == "play":
             client.transport_play()
         return {"action": action, "mode": "song" if client.control("song_mode").after else "pattern"}
+
+    @tool(_WRITE)
+    def set_playback(speed: Optional[float] = None, metronome: Optional[bool] = None,
+                     count_in: Optional[bool] = None) -> dict[str, Any]:
+        """Playback speed (0.25 to 4; 1 is normal), the metronome, and the count-in before recording.
+
+        Slower playback helps to check details or play along. It doesn't change the tempo
+        or the project; set it back to 1 afterwards."""
+        if speed is None and metronome is None and count_in is None:
+            raise ToolError("Pass at least one setting to change")
+        if speed is not None:
+            if not 0.25 <= speed <= 4:
+                raise ToolError(f"speed must be between 0.25 and 4, got {speed}")
+            client.playback_speed(speed)
+        return {**({} if speed is None else {"speed": speed}), **switch(metronome=metronome, count_in=count_in)}
+
+    def switch(**wanted: Optional[bool]) -> dict[str, bool]:
+        """Turn FL's own switches on or off. It does it a moment after it was told to."""
+        for name, on in wanted.items():
+            if on is not None:
+                client.control(name, value=float(on))
+        now = settled(lambda: {name: client.control(name).after for name in wanted}, wanted)
+        return {name: bool(on) for name, on in now.items()}
+
+    @tool(_WRITE)
+    def set_time_signature(beats: int, beat_value: Literal[1, 2, 4, 8, 16] = 4) -> dict[str, Any]:
+        """The project's time signature, such as 3/4 or 6/8 (FL Studio 2026 only). One undo step.
+
+        Bars get longer or shorter, so clips keep their place in beats, not their bar number."""
+        if not 1 <= beats <= 16:
+            raise ToolError(f"beats must be between 1 and 16, got {beats}")
+        state = client.get_song_state()
+        quarters = state.ticks_per_bar / state.ppq
+        before = next(((round(quarters * v / 4), v) for v in (4, 8, 16) if (quarters * v / 4).is_integer()), (4, 4))
+        if signature and signature[0][0] * 4 / signature[0][1] == quarters:
+            before = signature[0]       # 6/8 and 3/4 look the same from outside
+
+        def change(new: tuple[int, int]) -> None:
+            client.time_signature(*new)
+            signature[:] = [new]
+        change((beats, beat_value))
+        if before != (beats, beat_value):
+            safety.record_action(f"time signature {beats}/{beat_value}", lambda: change(before))
+        return {"before": f"{before[0]}/{before[1]}", "time_signature": f"{beats}/{beat_value}",
+                "beats_per_bar": round(client.get_song_state().ticks_per_bar / state.ppq, 3)}
+
+    def recordings(armed: dict[int, str]) -> set[Path]:
+        """The sound files in the folders that armed tracks record to."""
+        return {p for folder in {Path(path).parent for path in armed.values() if path} for p in folder.glob("*.wav")}
+
+    @tool(_WRITE)
+    def record(action: Literal["start", "stop"], what: Literal["notes", "audio", "everything", "edison"] = "notes",
+               bar: Optional[float] = None, count_in: Optional[bool] = None,
+               metronome: Optional[bool] = None) -> dict[str, Any]:
+        """Record the user playing or singing into FL Studio. Only when the user asked to record.
+
+        "notes" takes what they play on a MIDI keyboard, and knobs they move. "audio" puts
+        a microphone or instrument in the playlist; first arm its mixer track with set_track.
+        The user picks the track's input in FL Studio. start plays from `bar`, or from where
+        the song is; tell the user before calling it. stop ends it. One undo step."""
+        recording = bool(client.control("record").after)
+        if action == "stop":
+            if not recording:
+                raise ToolError("FL Studio isn't recording")
+            menus.during(client.transport_stop, menus.objection)
+            menus.during(lambda: client.control("record", value=0), menus.objection)
+            began, there, armed, sound = taking.pop() if taking else (None, None, {}, False)
+            if began is None:
+                return {"recording": False}
+            menus.until(lambda: client.get_song_state().undo != began, 1.5)
+            if sound:
+                menus.show_all_channels()       # FL shows only the new audio clips
+            took = safety.record_fl_steps("recording", began, client.get_song_state().undo)
+            return {"recording": False, "added_to_project": took,
+                    "files": sorted(str(p) for p in recordings(armed) - there)}
+        if recording:
+            raise ToolError("FL Studio is already set to record. Stop that first.")
+        if bar is not None and not 1 <= bar <= MAX_BAR:
+            raise ToolError(f"bar must be between 1 and {MAX_BAR}")
+        armed = client.armed_tracks()
+        if what == "audio" and not armed:
+            raise ToolError("No mixer track is armed, so no sound would be recorded. Ask the user which track has "
+                            "their input, then set_track(track, armed=True).")
+        client.transport_stop()
+        if bar is not None:
+            client.control("position", value=round((bar - 1) * client.get_song_state().ticks_per_bar))
+        switch(metronome=metronome, count_in=count_in)
+        taking[:] = [(client.get_song_state().undo, recordings(armed), armed, bool(armed) and what != "notes")]
+        try:
+            asked, problem = menus.during(lambda: client.control("record", value=1),
+                                          lambda busy: (menus.answer_recording(what), menus.objection(busy)))
+            problem = problem or menus.during(client.transport_play, menus.objection)
+            if problem:
+                menus.during(client.transport_stop, menus.objection)
+                raise MenuError(f"FL Studio said: {problem}. Nothing was recorded." + (
+                    f" In FL Studio's mixer, select track {min(armed)} and pick the microphone or instrument in the "
+                    "input menu at the top right, then try again." if "input" in problem.lower() and armed else ""))
+        except (FLClientError, MenuError):
+            menus.during(lambda: client.control("record", value=0), menus.objection)
+            raise
+        note = {} if asked else {"note": "FL Studio didn't ask what to record, so it records what is ticked in the menu "
+                                         "you get by right-clicking its record button."}
+        return {"recording": True, "what": what if asked else None, "armed_tracks": list(armed), **note}
 
     @tool(_WRITE)
     def sidechain(trigger_track: int, track: int, threshold_db: float = -24, ratio: float = 6,
@@ -1326,6 +1589,111 @@ def build_server(client: Optional[FLClient] = None, require_wake: bool = True,
             {"name": s.path.name, "folder": s.folder, "path": str(s.path),
              **({"seconds": s.seconds} if s.seconds is not None else {})} for s in found]}
 
+    @tool(_WRITE)
+    def chop_sample(channel: int, name: str, file: Optional[str] = None, beats: float = 1.0,
+                    start_percent: float = 0.0) -> dict[str, Any]:
+        """Load a song or loop into Serato Sample and put one slice of it on each of its 32 pads.
+
+        For "map the beats to my pads": beats=1 from the beginning gives pads 1 to 32 the
+        first 32 beats. `beats` is how long each slice is: 1/16 to 16, doubling each time.
+        `start_percent` is how far into the sample to begin. This replaces the pads.
+        `file` is a path from find_samples, for a Serato Sample that is still empty; leave
+        it out to slice what is loaded. Add the plugin first with add_instrument.
+
+        Pad 1 is note 36 (C3), pad 2 note 37, and so on: write_notes then plays the slices
+        in any order. The beats follow the tempo Serato found, which is in the result; ask
+        the user if it is wrong. Undo is in Serato Sample's own window, not undo_last."""
+        found = named_channel(channel, name)
+        if found.plugin_name != serato.PLUGIN:
+            raise ToolError(f"Channel {channel} is {found.plugin_name or 'a sampler'}, not {serato.PLUGIN}. Nothing was changed.")
+        if beats not in serato.SIZES:
+            raise ToolError("beats must be one of " + ", ".join(map(serato.size_text, serato.SIZES)))
+        if not 0 <= start_percent < 100:
+            raise ToolError("start_percent must be from 0 up to 100")
+        path = samples.usable(file) if file else None
+        sampler = serato.SeratoSample(client, menus, safety)
+        try:
+            if path:
+                sampler.load(channel - 1, found.name, path)
+            pads, tempo = sampler.slice(channel - 1, found.name, beats, start_percent / 100)
+        except MenuError as exc:
+            raise ToolError(str(exc)) from exc
+        if pads == 0:
+            raise ToolError(f"No pads were filled. Look at {serato.PLUGIN}: it needs a loaded sample.")
+        out: dict[str, Any] = {"channel": channel, "beats_per_pad": beats, "sample_tempo": tempo, "pads_filled": pads,
+                               "notes": f"{serato.FIRST_NOTE} to {serato.FIRST_NOTE + (pads or serato.PADS) - 1}"}
+        if pads is None:
+            out["note"] = f"{serato.PLUGIN}'s window couldn't be seen, so check the pads in it."
+        if path:
+            out["loaded"] = path.name
+            chopped[found.name] = str(path)
+        return out
+
+    @tool(_WRITE)
+    def flip_sample(channel: int, name: str, file: Optional[str] = None, versions: int = 5, bars: int = 2,
+                    beats: float = 1.0, start_percent: float = 0.0, seed: int = 1) -> dict[str, Any]:
+        """Make several different loops out of a chopped sample, to choose from: "chop this up in
+        Serato and give me 5 versions of 2 bar loops".
+
+        Call chop_sample first, then this with the same beats and start_percent. It listens to
+        the file, picks slices that are strong and fit together, and writes each version as
+        notes in a new pattern of its own: the best part played straight, a call and answer,
+        a stutter, short chops off the beat, and a sparse one with room for drums. More than 5
+        repeat those kinds with other slices, and another seed gives other ideas. Pads and
+        existing patterns stay as they are.
+
+        `file` is the sample that is loaded; it can be left out right after chop_sample loaded
+        it. beats must be 0.5, 1, 2 or 4 here. If strong_pads is low, the part that was chopped
+        is mostly quiet: chop again from a later start_percent. Afterwards tell the user which
+        pattern holds which version, and let them listen: select_pattern, then transport in
+        pattern mode. One undo step."""
+        from fltune.audio import chops
+        from fltune.audio.files import open_sound, read_mono, sound_file
+        from fltune.audio.music import RATE
+        found = named_channel(channel, name)
+        if found.plugin_name != serato.PLUGIN:
+            raise ToolError(f"Channel {channel} is {found.plugin_name or 'a sampler'}, not {serato.PLUGIN}. Nothing was changed.")
+        if not 1 <= versions <= 10 or not 1 <= bars <= 8:
+            raise ToolError("versions must be 1 to 10, and bars 1 to 8")
+        if beats not in chops.SIZES:
+            raise ToolError("beats must be 0.5, 1, 2 or 4 to make loops")
+        if not 0 <= start_percent < 100:
+            raise ToolError("start_percent must be from 0 up to 100")
+        file = file or chopped.get(found.name)
+        if not file:
+            raise ToolError("Pass file: the sample that is loaded, so it can be listened to")
+        path = sound_file(file)
+        tempo = serato.SeratoSample(client, menus, safety).tempo(channel - 1)
+        with open_sound(path) as f:
+            begin = start_percent / 100 * f.frames / f.samplerate
+        sound = read_mono(path, RATE, begin, (serato.PADS + 2) * beats * 60 / tempo + 1)
+        exact, first = chops.find_grid(chops.onsets(sound, RATE), RATE, tempo)
+        slices = chops.listen(sound, RATE, exact, first, beats, serato.PADS)
+        if not any(s.level > 0 for s in slices):
+            raise ToolError("That part of the sample is silent. Nothing was changed.")
+        state = client.get_song_state()
+        loops = chops.Flipper(slices, beats, bars, max(1, round(state.ticks_per_bar / state.ppq)), seed).loops(versions)
+        number = max((p.number for p in client.get_patterns()[1]), default=0)
+        made: list[dict[str, Any]] = []
+        safety.log.begin_group(f"{versions} loops from {path.stem}")
+        try:
+            for i, loop in enumerate(loops, 1):
+                number += 1
+                safety.select_pattern(number)
+                add_notes(channel, found.name, [NoteChange(
+                    pitch=serato.FIRST_NOTE + h.pad, start=h.start, length=h.length, velocity=h.velocity) for h in loop.hits], "add")
+                now = next((p.name for p in client.get_patterns()[1] if p.number == number), f"Pattern {number}")
+                safety.set_look("pattern", number, f"Flip {i} {loop.name}", None, now)
+                made.append({"pattern": number, "name": f"Flip {i} {loop.name}", "about": loop.about,
+                             "pads": [h.pad + 1 for h in loop.hits]})
+            safety.select_pattern(made[0]["pattern"])
+        except (FLClientError, PianoRollError, ValueError) as exc:
+            raise ToolError(f"{exc} {len(made)} of {versions} versions are ready; undo_last takes out what was made.") from exc
+        finally:
+            safety.log.end_group()
+        return {"channel": channel, "listened_to": path.name, "bars": bars, "sample_tempo": exact, "versions": made,
+                "strong_pads": sum(s.level > 0.25 for s in slices)}
+
     def new_channel(path: str, clip: bool, mixer_track: Optional[int]) -> int:
         """Load a sound, and give its channel, from 0."""
         try:
@@ -1574,6 +1942,7 @@ def build_server(client: Optional[FLClient] = None, require_wake: bool = True,
     @tool(_READ, uses_fl=False)
     def recent_changes(limit: int = 10) -> dict[str, Any]:
         """Changes made through this server that undo_last can still revert, newest first."""
+        safety.check_project()
         steps: dict[int, dict] = {}
         for entry in reversed(safety.log.recent(50)):
             step = steps.setdefault(entry["group"], {"change": entry["label"], "writes": 0})
@@ -1581,13 +1950,35 @@ def build_server(client: Optional[FLClient] = None, require_wake: bool = True,
         return {"changes": list(steps.values())[:max(1, limit)]}
 
     @tool(_WRITE)
-    def undo_last() -> dict[str, Any]:
-        """Undo the newest change made through this server. Call again to go further back."""
-        result = safety.undo_last()
-        if not result.label:
-            return {"undone": None, "message": "There is nothing to undo"}
-        return {"undone": result.label, "ok": result.ok, "writes_restored": result.restored,
-                "problems": result.problems, "notes": result.notes, "next_undo": safety.log.peek_label()}
+    def undo_last(steps: int = 1) -> dict[str, Any]:
+        """Undo the newest change made through this server, or the newest few.
+
+        recent_changes lists them. Stops early if one can't be put back."""
+        if not 1 <= steps <= 50:
+            raise ToolError(f"steps must be between 1 and 50, got {steps}")
+        at = client.get_song_state().undo
+        first = safety.undo_last()
+        if not first.label:
+            lost, safety.lost_undo = safety.lost_undo, False
+            return {"undone": None, "message": _OTHER_PROJECT if lost else "There is nothing to undo"}
+        results = [first]
+        while len(results) < steps and results[-1].ok and safety.log.peek_label():
+            results.append(safety.undo_last())
+        if client.get_song_state().undo != at:
+            playlist.forget()
+        return {"undone": first.label if steps == 1 else [r.label for r in results], "ok": results[-1].ok,
+                "writes_restored": sum(r.restored for r in results),
+                "problems": [p for r in results for p in r.problems], "notes": [n for r in results for n in r.notes],
+                "next_undo": safety.log.peek_label()}
+
+    @tool(_DELETE)
+    def fl_history(action: Literal["undo", "redo"]) -> dict[str, Any]:
+        """Take one step in FL Studio's own undo history, which also has the user's changes.
+
+        Only when the user asks to undo or redo something they did; for changes made here
+        use undo_last. FL's history doesn't have plugin parameters unless FL is set to."""
+        moved = client.step_history(action == "redo")
+        return {"done": moved, **({} if moved else {"message": f"FL Studio has nothing to {action}"})}
 
     @tool(_READ, uses_fl=False)
     def get_error_report() -> dict[str, Any]:
@@ -1606,12 +1997,18 @@ def build_server(client: Optional[FLClient] = None, require_wake: bool = True,
     # --- measuring and notes ---------------------------------------------
 
     @tool(_WRITE, uses_fl=False)
-    def watch_levels(action: Literal["start", "finish"]) -> dict[str, Any]:
+    def watch_levels(action: Literal["start", "finish"], master_target_db: Optional[float] = None) -> dict[str, Any]:
         """Find level problems by watching every mixer track while the song plays.
 
         start plays the song if it isn't playing, and returns at once. Call finish
         when enough has played; it stops the playback it started, and gives each
-        track's highest level in dB, loudest first, with problems and suggestions."""
+        track's highest level in dB, loudest first, with problems and suggestions.
+
+        master_target_db with finish (-6 leaves the usual room for mastering) adds a gain
+        plan: the volume_db for each track that gets the master's peak there and keeps the
+        balance. Nothing is changed; show it, then use set_track."""
+        if master_target_db is not None and not -30 <= master_target_db <= 0:
+            raise ToolError("master_target_db must be between -30 and 0")
         if action == "start":
             if watch:
                 watch.pop()["watch"].finish()
@@ -1637,7 +2034,16 @@ def build_server(client: Optional[FLClient] = None, require_wake: bool = True,
         seen: LevelWatch = last["watch"]
         if not seen.samples:
             raise ToolError(seen.problem or "FL Studio didn't play, so there was nothing to measure.")
-        return {"seconds_watched": round(seen.seconds, 1), **check_levels(state, seen.highest)}
+        plan = {}
+        if master_target_db is not None:
+            with lock:
+                plan["gain_plan"] = headroom_plan(state, seen.highest, master_target_db, client.get_routing)
+                effects = [s.plugin_name for s in client.get_track_chain(0) if s.plugin_name]
+            if effects:
+                plan["gain_plan"].setdefault("notes", []).append(
+                    f"The master has {', '.join(effects)}. A limiter or compressor there evens out the level, so the peak "
+                    "moves by less than this. Measure again afterwards.")
+        return {"seconds_watched": round(seen.seconds, 1), **check_levels(state, seen.highest), **plan}
 
     @tool(_READ, uses_fl=False)
     def analyze_audio(seconds: float = 8.0, wav_path: Optional[str] = None) -> dict[str, Any]:
@@ -1645,9 +2051,11 @@ def build_server(client: Optional[FLClient] = None, require_wake: bool = True,
 
         Records 4 to 16 seconds of EVERYTHING playing on the default Windows
         output, not only FL Studio, then deletes the recording. FL Studio must
-        already be playing. Pass wav_path to measure an exported WAV instead."""
-        if wav_path is not None:
-            return _finite(_analyze_file(wav_path))
+        already be playing. Pass wav_path to measure a sound file instead (WAV, FLAC, MP3,
+        OGG or AIFF)."""
+        return listen(seconds) if wav_path is None else _finite(_analyze_file(wav_path))
+
+    def listen(seconds: float) -> dict[str, Any]:
         if not 4.0 <= seconds <= 16.0:
             raise ToolError(f"seconds must be between 4 and 16, got {seconds}")
         with lock:
@@ -1659,16 +2067,225 @@ def build_server(client: Optional[FLClient] = None, require_wake: bool = True,
         return {"project_tempo": state.tempo, **_finite(_capture_and_analyze(seconds))}
 
     @tool(_READ, uses_fl=False)
+    def compare_reference(reference_path: str, mix_path: Optional[str] = None, seconds: float = 8.0) -> dict[str, Any]:
+        """Compare the mix with a finished song the user likes: loudness, balance, width and dynamics.
+
+        reference_path is a sound file on this computer. mix_path is an export of the mix
+        (export_song); without it, records what is playing for `seconds`, as analyze_audio
+        does. Compare the same kind of part, such as chorus with chorus. The differences are
+        a guide, not a target: ask what the user likes about the reference."""
+        from fltune.audio.compare import against_reference
+        reference = _analyze_file(reference_path)
+        mix = listen(seconds) if mix_path is None else _analyze_file(mix_path)
+        if "silent" in mix["diagnoses"] or "silent" in reference["diagnoses"]:
+            raise ToolError("One of the two is silent, so there is nothing to compare")
+        return _finite({"mix": mix["loudness"], "reference": reference["loudness"], **against_reference(mix, reference)})
+
+    @tool(_READ, uses_fl=False)
+    def check_masking(vocal_path: str, music_path: str) -> dict[str, Any]:
+        """Find the frequencies where the music covers the vocal, and by how much.
+
+        Both are sound files that start at the same moment: export_song with per_mixer_track gives
+        them. For the music, export with the vocal muted, or pass the instrument that seems to
+        be in the way. It also works for any lead against its backing."""
+        from fltune.audio.compare import masking
+        from fltune.audio.files import sound_file
+        return masking(sound_file(vocal_path), sound_file(music_path))
+
+    @tool(_READ, uses_fl=False)
+    def find_key_and_tempo(path: str) -> dict[str, Any]:
+        """Estimate the key and tempo of a sample, loop or song, to fit it to the project.
+
+        `sure` runs from 0 to 1; below 0.3 the key could as well be the one in `or`, which is
+        often the relative major or minor. The tempo can come out at half or double. What the
+        file's name says is given too, and is usually right."""
+        from fltune.audio import music
+        from fltune.audio.files import open_sound, read_mono, sound_file
+        file = sound_file(path)
+        with open_sound(file) as f:
+            length = f.frames / f.samplerate
+        y = read_mono(file, music.RATE, 0 if length <= 90 else length / 3, 60 if length > 90 else None)
+        said = music.name_says(file.stem)
+        tempo = music.find_tempo(y, length)
+        maybe = said.pop("maybe_tempo", None)
+        if maybe and tempo["tempo"] and min(abs(tempo["tempo"] * m / maybe - 1) for m in (0.5, 1, 2)) < 0.03:
+            said["tempo"] = maybe
+        return {"seconds": round(length, 2), **music.find_key(y), **tempo, **({"name_says": said} if said else {})}
+
+    @tool(_WRITE)
+    def audio_to_notes(path: str, kind: Literal["melody", "bass", "chords", "drums"], tempo: Optional[float] = None,
+                       start_seconds: float = 0, seconds: float = 30, grid: Optional[float] = 0.25,
+                       channel: Optional[int] = None, name: Optional[str] = None,
+                       mode: Literal["add", "replace"] = "add") -> dict[str, Any]:
+        """Turn a recording into notes: a hummed melody, a bassline, chords or a drum loop.
+
+        melody and bass need one note at a time, without other instruments. chords finds one
+        major or minor chord per beat. drums gives kick, snare and hat as steps for set_steps;
+        hats under a snare can't be heard apart. tempo is the recording's (find_key_and_tempo),
+        by default the project's. grid moves notes to a grid in beats; null keeps the timing.
+        Pass channel and its name to write the notes in the selected pattern, as one undo step;
+        without them nothing changes. It is an estimate: ask the user to listen and correct."""
+        from fltune.audio import music
+        from fltune.audio.files import read_mono, sound_file
+        if (channel is None) != (name is None):
+            raise ToolError("Pass both channel and name, or neither")
+        if kind == "drums" and channel is not None:
+            raise ToolError("Drums go on several channels: call this without channel, then set_steps for each")
+        if not 0 < seconds <= MAX_LISTEN_S or start_seconds < 0:
+            raise ToolError(f"seconds must be above 0 and at most {MAX_LISTEN_S}, and start_seconds 0 or more")
+        if grid is not None and not 0.01 <= grid <= 4:
+            raise ToolError("grid must be between 0.01 and 4 beats")
+        if tempo is not None and not 10 <= tempo <= 522:
+            raise ToolError(f"The tempo must be between 10 and 522 BPM, got {tempo}")
+        found = None if channel is None else named_channel(channel, name)
+        file = sound_file(path)
+        bpm = tempo or client.get_mixer_state().tempo
+
+        def beats(at: float) -> float:
+            value = at * bpm / 60
+            return round(value if grid is None else round(value / grid) * grid, 4)
+        about = {"tempo_used": bpm}
+        if kind == "drums":
+            hits = music.drum_hits(file, start_seconds, seconds)
+            if not any(hits.values()):
+                raise ToolError("No drum hits were found")
+            places = {drum: {round(at * bpm / 60 * 4) for at, _ in got} for drum, got in hits.items()}
+            count = min(512, (max(max(p, default=0) for p in places.values()) // 16 + 1) * 16)
+            return {**about, "steps": {drum: _bars("".join("x" if i in p else "." for i in range(count)))
+                                       for drum, p in places.items() if p}, "bars_of_16_steps": count // 16}
+        y = read_mono(file, music.RATE, start_seconds, seconds)
+        new: list[NoteChange] = []
+        if kind == "chords":
+            heard = music.chords(y, 60 / bpm)
+            about["chords"] = [{"chord": chord, "start": beats(at), "length": beats(length)} for chord, at, length, _ in heard]
+            new = [NoteChange(pitch=p, start=beats(at), length=max(beats(length), grid or 0.01)) for _, at, length, pitches in heard for p in pitches]
+        else:
+            new = [NoteChange(pitch=n.pitch, start=beats(n.start), length=max(beats(n.length), grid or 0.01), velocity=n.velocity)
+                   for n in music.single_notes(y, kind)]
+        if not new:
+            raise ToolError("No notes were found")
+        if found is None:
+            return {**about, "count": len(new), "notes": [
+                {"pitch": n.pitch, "note": pitch_name(n.pitch), "start": n.start, "length": n.length, "velocity": n.velocity}
+                for n in new]}
+        return {**about, **add_notes(channel, found.name, new, mode)}
+
+    def add_notes(channel: int, name: str, notes: list[NoteChange], mode: str) -> dict[str, Any]:
+        before = safety.read_notes(channel - 1, name)
+        kept = list(before.notes) if mode == "add" else []
+        after = safety.write_notes(channel - 1, name, before, kept + [_note(int(n.pitch), n, before.ppq) for n in notes])
+        return {"channel": channel, "name": name, "count_before": len(before.notes), **_notes_view(after, 100)}
+
+    @tool(_WRITE)
+    def export_midi(channels: list[int], name: str = "Notes") -> dict[str, Any]:
+        """Save the notes of these channels in the selected pattern as a MIDI file, for another program.
+
+        One track per channel, with the project's tempo. The file is new and goes where
+        exports go. The piano roll opens for a moment for each channel."""
+        if not 1 <= len(channels) <= 32 or len(set(channels)) != len(channels):
+            raise ToolError("Pass 1 to 32 different channels")
+        strips = [find_channel(c) for c in channels]
+        parts = []
+        for channel, strip in zip(channels, strips):
+            score = safety.read_notes(channel - 1, strip.name)
+            if score.notes:
+                parts.append(midi_file.Part(strip.name, False, tuple(
+                    midi_file.FileNote(n.number, n.time / score.ppq, n.length / score.ppq, n.velocity or 0) for n in score.notes)))
+        if not parts:
+            raise ToolError("Those channels have no notes in the selected pattern")
+        exporter.folder.mkdir(parents=True, exist_ok=True)
+        safe, number = safe_name(name), 1
+        while (path := exporter.folder / f"{safe}{'' if number == 1 else f' {number}'}.mid").exists():
+            number += 1
+        midi_file.write(path, client.get_mixer_state().tempo, parts)
+        return {"path": str(path), "tracks": [{"name": p.name, "notes": len(p.notes)} for p in parts]}
+
+    @tool(_WRITE)
+    def import_midi(path: str, part: Optional[int] = None, channel: Optional[int] = None, name: Optional[str] = None,
+                    from_beat: float = 0, to_beat: Optional[float] = None,
+                    mode: Literal["add", "replace"] = "add") -> dict[str, Any]:
+        """Read a MIDI file, and write one of its parts into a channel in the selected pattern.
+
+        Call it with only path first, to list the parts and the file's tempo. Then pass part,
+        and channel with its name. from_beat and to_beat take a piece, which then starts at
+        beat 0. One undo step."""
+        tempo, parts = midi_file.read(path)
+        if part is None:
+            return {"tempo": tempo, "parts": [
+                {"part": i, "name": p.name, "drums": p.drums, "notes": len(p.notes), "lowest": pitch_name(min(n.pitch for n in p.notes)),
+                 "highest": pitch_name(max(n.pitch for n in p.notes)),
+                 "beats": round(max(n.start + n.length for n in p.notes), 2)} for i, p in enumerate(parts, 1)]}
+        if not 1 <= part <= len(parts):
+            raise ToolError(f"There is no part {part}; the file has {len(parts)} with notes")
+        if channel is None or name is None:
+            raise ToolError("Pass the channel and its name to write the notes to")
+        found = named_channel(channel, name)
+        chosen = [n for n in parts[part - 1].notes if n.start >= from_beat and (to_beat is None or n.start < to_beat)]
+        if not chosen:
+            raise ToolError("There are no notes in that piece of the file")
+        if len(chosen) > MAX_NOTES or chosen[-1].start - from_beat > 8000:
+            raise ToolError(f"That is {len(chosen)} notes; the most is {MAX_NOTES}. Take a piece with from_beat and to_beat.")
+        return {"tempo_in_file": tempo, **add_notes(channel, found.name, [
+            NoteChange(pitch=n.pitch, start=n.start - from_beat, length=n.length, velocity=n.velocity) for n in chosen], mode)}
+
+    @tool(_READ, uses_fl=False)
     def search_mix_notes(query: str, limit: int = 3) -> dict[str, Any]:
-        """Search the bundled mixing notes: techniques, genres, engineers and plugins."""
+        """Search the bundled mixing notes: settings by instrument, techniques, genres, engineers and plugins.
+
+        Look here before choosing compressor, EQ, reverb or loudness values: "rap vocal chain",
+        "snare attack", "808 sidechain", "mix bus", "Mike Dean".
+
+        Sources that start with "my notes/" are the user's own, private notes: prefer them when
+        they fit, and don't put them in anything public. import_research adds a folder of them."""
         return {"results": mix_notes.search(query, limit=max(1, min(10, limit)))}
 
+    @tool(_WRITE, uses_fl=False)
+    def import_research(action: Literal["list", "add", "remove", "template", "check", "save"] = "list",
+                        folder: Optional[str] = None, name: Optional[str] = None, text: Optional[str] = None,
+                        replace: bool = False) -> dict[str, Any]:
+        """The user's own research, which search_mix_notes searches and find_plugins picks from.
+
+        Writing research, or sorting notes the user has? Get the template first, fill it in, then save
+        it: name is the subject, text the whole note. check only says what the tool understands of
+        text. One note for each subject. replace overwrites a note, so ask first.
+        add uses a folder of notes the user named, such as an Obsidian vault (md, txt, csv, html,
+        docx). It is read where it is. remove only stops using it."""
+        try:
+            if action == "template":
+                return {"template": research.template(go_to.jobs())}
+            if action in ("check", "save"):
+                if not text or not text.strip() or action == "save" and not name:
+                    raise ToolError("Pass text, and to save it a name too")
+                plugins = library.families()
+                told = research.check(text, go_to.job_named, lambda n: getattr(go_to.find(n, plugins), "name", None))
+                if action == "save":
+                    if told["problems"]:
+                        raise ToolError("Not saved yet. Fix this first: " + ". ".join(told["problems"]))
+                    told["saved"] = str(research.save(name, text, replace))
+                return told
+            if action != "list":
+                if not folder:
+                    raise ToolError(f"Pass the folder to {action}")
+                (my_notes.add if action == "add" else my_notes.remove)(folder)
+            return {"places": my_notes.overview()}
+        except (my_notes.NotesError, OSError) as exc:
+            raise ToolError(str(exc)) from exc
+
+    extra_tools.register(SimpleNamespace(
+        server=server, client=client, safety=safety, menus=menus, adder=adder, exporter=exporter, presets=preset_files,
+        limits=limits, tools=tools, tool=tool, READ=_READ, WRITE=_WRITE, DELETE=_DELETE, locate=locate,
+        find_track=find_track, find_channel=find_channel, named_channel=named_channel, run_group=run_group,
+        fl_edit=fl_edit, add_notes=add_notes, export_view=export_view, patterns_view=patterns_view,
+        track_view=_track_view, finite=_finite, pitch_name=pitch_name, NoteChange=NoteChange,
+        read_resource=read_resource, locked=_LOCKED))
+
+    tool_list.register(SimpleNamespace(server=server, READ=_READ, DELETE=_DELETE))
     return server
 
 
 def main() -> None:
-    if sys.platform != "win32":
-        sys.exit("FL Studio MCP Tool only works on Windows.")
+    if sys.platform not in ("win32", "darwin"):
+        sys.exit("FL Studio MCP Tool works on Windows and macOS, as FL Studio does.")
     args = sys.argv[1:]
     if args == ["setup"]:
         sys.exit(setup_command.run())

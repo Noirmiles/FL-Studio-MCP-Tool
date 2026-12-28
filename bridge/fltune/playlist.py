@@ -62,6 +62,7 @@ class _View:
 
 
 class Playlist:
+    _TRIES = 4
     _EDGE = 24                  # pixels: far enough from a neighbour's edge not to grab it
     _DELETE_SPACE = {30: 8, 45: 14}     # by MIDI scripting version: FL 21.2.3, FL 2026
     _DRAW, _MUTE, _SLICE = 0, 3, 5      # places in the menu's list of tools
@@ -76,6 +77,7 @@ class Playlist:
         self._files: set[tuple] = set()             # those whose clips are in _seen
         self._view: Optional[_View] = None
         self._home = 0.0            # ticks per pixel before we zoomed
+        self._in_the_way: Optional[int] = None      # what the user's mouse rests on, if FL keeps telling about that
 
     # --- reading ---------------------------------------------------------
 
@@ -115,12 +117,22 @@ class Playlist:
         current = path is not None and not state.changed and not notes
         if self._known and self._known[0] == key and (state.changed or path is None):
             clips = list(self._known[1])
-            current = self._known[2] == state.undo
+            current = self._known[2] == self._stamp(state)
         song = Song(clips, project, state, path, notes=notes)
         if check or not current:
             self._check(song, key)
         self._remember(key, song.clips, state)
         return song
+
+    def _stamp(self, state: SongState) -> str:
+        """Tells whether something changed. FL's undo position alone doesn't: after an
+        undo and another change it reads the same as before."""
+        return f"{state.undo} {state.length} {self._client.count_channels()}"
+
+    def forget(self) -> None:
+        """Something was undone, so look at the screen before trusting the clips we had."""
+        if self._known:
+            self._known = (*self._known[:2], "")
 
     def _key(self, path: Optional[Path], project: Project) -> tuple:
         """Names this version of the file. The first time, its clips are noted."""
@@ -132,7 +144,7 @@ class Playlist:
         return key
 
     def _remember(self, key: tuple, clips: list[Clip], state: SongState) -> None:
-        self._known = (key, list(clips), state.undo)
+        self._known = (key, list(clips), self._stamp(state))
         for clip in clips:
             if clip.pattern is not None or clip.channel is not None:
                 self._seen.setdefault((key, clip.track, clip.start, clip.length), set()).add(clip)
@@ -194,8 +206,12 @@ class Playlist:
     def _show(self) -> None:
         self._menus.ready()
         self._client.show_window("playlist")
-        self._menus.wait(0.2)
-        form = self._window.child("TEventEditForm", "Playlist")
+        form = None
+        for _ in range(6):              # until it has stopped moving
+            self._menus.wait(0.05)
+            before, form = form, self._window.child("TEventEditForm", "Playlist")
+            if form is not None and form == before:
+                break
         corner = self._window.child("TWPControl", parent=form.handle) if form else None
         if form is None or corner is None:
             raise MenuError("FL Studio's playlist couldn't be found. Nothing was changed. "
@@ -205,13 +221,41 @@ class Playlist:
                            form.height - 12)
         self._rows: dict[int, int] = {}
         self._height = 0            # of a row
+        self._in_the_way = None
         self._scroll(1)
         self._home = self._view.per_pixel
 
     def _hint(self, x: int, y: int) -> str:
-        self._window.hover(self._view.form.handle, x, y)
-        self._said = self._client.get_hint().strip()
+        """What FL's hint bar says about this place.
+
+        While the user's mouse rests on the playlist, Windows can tell FL so again at
+        any moment, even if it doesn't move. An answer that fits the mouse's own place
+        is only believed when asking again keeps giving it."""
+        handle = self._view.form.handle
+
+        def ask(x: int, y: int) -> str:
+            for _ in range(100):
+                with self._window.without_mouse(self._in_the_way):
+                    self._window.hover(handle, x, y)
+                    text = self._client.get_hint().strip()
+                if not text.startswith("Saving "):      # FL's own backup, every few minutes
+                    break
+                self._menus.wait(0.1)
+            return text
+        for _ in range(6):
+            self._said = ask(x, y)
+            mouse = self._window.pointer(handle)
+            if mouse is None or self._said != ask(*mouse):
+                break
         return self._said
+
+    def _again(self, attempt: int) -> None:
+        """Before each try to read a place. While the mouse rests on some controls, like an
+        automation clip's in the channel rack, FL tells about those and nothing else."""
+        self._menus.wait(0.3 * attempt)
+        if attempt:
+            under = self._window.under_mouse()
+            self._in_the_way = under if under != self._view.form.handle else None
 
     def _spot(self, x: int, y: int) -> Optional[Spot]:
         found = _HINT.match(self._hint(x, y))
@@ -232,8 +276,12 @@ class Playlist:
 
     def _measure(self) -> None:
         view = self._view
-        first, last = self._still()
-        if first is None or last is None or first.length or last.at <= first.at:
+        for attempt in range(self._TRIES):
+            self._again(attempt)
+            first, last = self._still()
+            if first and last and not first.length and last.at > first.at:
+                break
+        else:
             raise MenuError("FL Studio's playlist couldn't be read. Nothing was changed. Leave the mouse "
                             "still for a moment and try again.")
         view.start, view.per_pixel = first.at, (last.at - first.at) / (view.right - view.left)
@@ -300,7 +348,10 @@ class Playlist:
     def _y(self, track: int) -> int:
         """Where the names of a track's clips are, scrolled into view. Lower down, an audio
         clip has handles for its fades and volume."""
-        if track not in self._rows:
+        for attempt in range(self._TRIES):      # a hint about something else can come in between
+            if track in self._rows:
+                break
+            self._again(attempt)
             self._client.scroll_playlist(track=track)
             self._menus.wait(0.05)
             self._find_rows()
@@ -334,9 +385,13 @@ class Playlist:
             self._rows = {tops[0] + 1 + row: view.top + row * height + min(6, height // 3) for row in range(count)}
 
     def _look(self, track: int, tick: int) -> Spot:
-        y = self._y(track)
-        spot = self._spot(self._x(tick), y)
-        if spot is None:
+        for attempt in range(self._TRIES):
+            self._again(attempt)
+            spot = self._spot(self._x(tick), self._y(track))
+            if spot is not None:
+                break
+            self._rows = {}         # the rows may have been misread too
+        else:
             raise MenuError(f"FL Studio's hint bar shows something else ({self._said[:60]!r}). Leave the mouse still "
                             "for a moment and try again.")
         return spot
@@ -572,6 +627,8 @@ class Playlist:
 
     def loop(self, start: int, end: int) -> None:
         """Make FL play only this stretch of the song, over and over. -1, -1 for all of it."""
+        if self._client.select_time(start, end):
+            return              # FL 21's scripts can't, so there it is done on the screen
         self._show()
         if start < 0:
             self._clear_time()
@@ -581,8 +638,8 @@ class Playlist:
 
     def same_clips(self) -> None:
         """Something was just changed that isn't a clip, so there is no need to look again."""
-        if self._known:
-            self._known = (*self._known[:2], self._client.get_song_state().undo)
+        if self._known and self._known[2]:
+            self._known = (*self._known[:2], self._stamp(self._client.get_song_state()))
 
     def renumber_patterns(self, number: int, by: int = 1) -> None:
         """Patterns from this number on have another number now."""

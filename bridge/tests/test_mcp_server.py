@@ -11,7 +11,7 @@ import anyio
 import pytest
 from mcp import Client, StdioServerParameters
 
-from fltune import mcp_server
+from fltune import mcp_server, tool_list
 from fltune.fl_client import FLClient
 from fltune.plugin_adder import PluginAdder
 from fltune.plugin_library import PluginLibrary
@@ -20,16 +20,20 @@ from tests.fake_plugin_database import FakePicker, add_plugin
 from tests.fixtures.fake_fl_modules import install_fakes, uninstall_fakes
 
 TOOLS = {
-    "fl_status", "get_mixer", "get_track", "get_plugin_params", "set_plugin_params",
+    "fl_status", "get_mixer", "get_track", "get_plugin_params", "list_choices", "set_plugin_params",
     "set_track", "set_send", "transport", "analyze_audio", "recent_changes",
-    "undo_last", "search_mix_notes", "find_plugins", "engineer_gear", "add_effect",
+    "undo_last", "search_mix_notes", "import_research", "find_plugins", "engineer_gear", "add_effect",
     "add_instrument", "set_effect_enabled", "get_channels", "set_channel", "get_steps",
     "set_steps", "get_notes", "write_notes", "edit_notes", "watch_levels", "get_patterns", "select_pattern", "set_tempo", "rename",
-    "sidechain", "remove_effect", "remove_channel", "clone_channel", "get_playlist", "edit_playlist", "insert_bars",
+    "sidechain", "chop_sample", "flip_sample", "remove_effect", "remove_channel", "clone_channel", "get_playlist", "edit_playlist", "insert_bars",
     "get_error_report", "set_track_eq", "set_effect_mix", "choose_preset", "set_swing", "clone_pattern",
     "set_step_details", "play_note", "edit_clips", "remove_bars", "loop_bars", "get_markers", "add_marker",
     "set_playlist_track", "find_samples", "add_sample", "place_audio", "automate", "get_automation", "edit_automation",
-    "export_song", "export_status",
+    "export_song", "export_status", "set_playback", "set_time_signature", "record", "fl_history",
+    "compare_reference", "check_masking", "find_key_and_tempo", "audio_to_notes", "export_midi", "import_midi",
+    "fl_api_read", "fl_api_call", "get_project", "check_project", "set_tracks", "group_tracks", "edit_pattern",
+    "list_presets", "find_presets", "add_preset", "shape_sound", "compose", "run_plan", "allow_changes",
+    "look_at_fl", "show_in_fl", "review_export", "export_project",
 }
 
 
@@ -149,6 +153,149 @@ def test_real_units_use_the_calibrated_curve(call):
     out = call("set_plugin_params", track=3, slot=1, plugin="Fruity Parametric EQ 2",
                changes=[{"index": 5, "value": 200, "unit": "Hz"}])
     assert out["results"][0]["display"] == "200 Hz"
+
+
+def a_menu(names):
+    p = sys.modules["plugins"]
+    p._displays[(3, 0, 7)] = lambda v: names[min(len(names) - 1, int(v * len(names)))]
+    params()[(3, 0, 7)] = 0.1
+
+
+def test_a_menu_is_set_by_name_as_one_undo_step(call):
+    a_menu(["Bell", "Low Shelf", "High Shelf"])
+    out = call("set_plugin_params", track=3, slot=1, plugin="Pro-Q 3",
+               changes=[{"index": 7, "choice": "high shelf"}, {"index": 1, "value": 0.25}])
+    assert out["all_ok"] and out["results"][0]["display"] == "High Shelf"
+    assert call("undo_last")["ok"]
+    assert params()[(3, 0, 7)] == 0.1 and params()[(3, 0, 1)] == 0.0
+
+
+def test_a_choice_that_jumps_back_is_looked_for_further_on(call):
+    """As Diva's do: 0.8 shows poly2 at first, and then duo."""
+    names, looks = ["poly", "mono", "legato", "duo", "poly2"], []
+
+    def shows(v):
+        looks.append(v)
+        fresh = looks[-4:].count(v) < 4
+        return names[min(4, int(v * 5)) if fresh else round(v * 4)]
+    sys.modules["plugins"]._displays[(3, 0, 7)] = shows
+    params()[(3, 0, 7)] = 0.1
+    out = call("set_plugin_params", track=3, slot=1, plugin="Pro-Q 3", changes=[{"index": 7, "choice": "poly2"}])
+    assert out["all_ok"], out
+    assert params()[(3, 0, 7)] > 0.87
+
+
+def test_an_unknown_choice_lists_the_real_ones_and_changes_nothing(call):
+    a_menu(["Bell", "Low Shelf", "High Shelf"])
+    out = call("set_plugin_params", track=3, slot=1, plugin="Pro-Q 3", changes=[{"index": 7, "choice": "shelf"}])
+    assert not out["all_ok"] and "Bell, Low Shelf, High Shelf" in out["results"][0]["error"]
+    assert params()[(3, 0, 7)] == 0.1
+
+
+def test_a_knob_that_shows_off_takes_a_real_value(call):
+    sys.modules["plugins"]._displays[(3, 0, 7)] = lambda v: "Off" if v < 0.05 else f"{20 + 380 * v:.1f} Hz"
+    out = call("set_plugin_params", track=3, slot=1, plugin="Pro-Q 3", changes=[{"index": 7, "value": 200, "unit": "Hz"}])
+    assert out["all_ok"] and out["results"][0]["display"].startswith("200")
+    undone = call("undo_last")
+    assert undone["ok"], undone
+    assert params().get((3, 0, 7), 0.0) == 0.0
+
+
+@pytest.mark.parametrize("change", [{"value": 0.5}, {"value": 9, "unit": "dB"}, {"choice": "Warm"}])
+def test_a_control_without_a_range_is_set_back(call, change):
+    p = sys.modules["plugins"]
+    p._displays[(3, 0, 7)] = lambda v: f"{v * 2 ** 30 / 1e4:.1f}dB"      # Distructor's unused modules
+    params()[(3, 0, 7)] = 0.0
+    out = call("set_plugin_params", track=3, slot=1, plugin="Pro-Q 3", changes=[{"index": 7, **change}])
+    assert not out["all_ok"] and "set back" in out["results"][0]["error"]
+    assert params()[(3, 0, 7)] == 0.0
+
+
+def shows_late(monkeypatch, show):
+    """A control whose text stays the old one until a value is written twice, as in Waves Curves."""
+    p = sys.modules["plugins"]
+    told, real = [0.5, 0.5], p.setParamValue
+
+    def write(value, index, *rest, **kw):
+        if index == 7:
+            told[:] = told[1:] + [value]
+        return real(value, index, *rest, **kw)
+    monkeypatch.setattr(p, "setParamValue", write)
+    params()[(3, 0, 7)] = 0.5
+    p._displays[(3, 0, 7)] = lambda v: show(told[0])
+
+
+@pytest.mark.parametrize("change, shown", [({"value": 9, "unit": "dB"}, "9.0dB"), ({"value": 0.75}, "6.0dB")])
+def test_a_text_that_stays_behind_is_asked_for_again(call, monkeypatch, change, shown):
+    shows_late(monkeypatch, lambda v: f"{v * 72 - 48:.1f}dB")
+    out = call("set_plugin_params", track=3, slot=1, plugin="Pro-Q 3", changes=[{"index": 7, **change}])
+    assert out["all_ok"] and out["results"][0]["display"] == shown
+
+
+@pytest.mark.parametrize("before", [0.9, 0.7917])       # the second one looks as if it was there already
+def test_a_search_does_not_start_from_an_old_text(call, monkeypatch, before):
+    shows_late(monkeypatch, lambda v: f"{v * 72 - 48:.1f}dB")
+    sys.modules["plugins"]._displays[(3, 0, 7)](0)
+    write = sys.modules["plugins"].setParamValue
+    write(before, 7, 3, 0)
+    write(0.5, 7, 3, 0)            # at -12 dB, and still shows the one before
+    out = call("set_plugin_params", track=3, slot=1, plugin="Pro-Q 3", changes=[{"index": 7, "value": 9, "unit": "dB"}])
+    assert out["all_ok"] and params()[(3, 0, 7)] == pytest.approx(57 / 72, abs=0.002)
+
+
+def test_a_control_that_turns_out_to_be_off_does_not_stop_the_others(call, monkeypatch):
+    """Serato Sample's text is still a number after another control turned it off."""
+    p = sys.modules["plugins"]
+    told, real = [], p.setParamValue
+
+    def write(value, index, *rest, **kw):
+        if index == 7:
+            told.append(value)
+        return real(value, index, *rest, **kw)
+    monkeypatch.setattr(p, "setParamValue", write)
+    params()[(3, 0, 7)] = 0.3
+    p._displays[(3, 0, 7)] = lambda v: "Off" if told else "30.0 %"
+    p._displays[(3, 0, 1)] = lambda v: f"{v * 100:.1f} %"
+    out = call("set_plugin_params", track=3, slot=1, plugin="Pro-Q 3",
+               changes=[{"index": 7, "value": 60, "unit": "%"}, {"index": 1, "value": 60, "unit": "%"}])
+    off, other = out["results"]
+    assert not off["ok"] and "it shows Off, not a number" in off["error"] and params()[(3, 0, 7)] == 0.3
+    assert other["ok"] and params()[(3, 0, 1)] == pytest.approx(0.6, abs=0.002)
+
+
+def test_undo_puts_back_a_control_that_another_one_moved(call, monkeypatch):
+    p = sys.modules["plugins"]
+    params()[(3, 0, 1)], params()[(3, 0, 7)] = 0.4, 0.0
+    real = p.setParamValue
+
+    def write(value, index, *rest, **kw):
+        real(value, index, *rest, **kw)
+        if index == 7:              # a sync switch that also sets the time
+            real(0.9, 1, *rest, **kw)
+    monkeypatch.setattr(p, "setParamValue", write)
+    call("set_plugin_params", track=3, slot=1, plugin="Pro-Q 3", changes=[{"index": 1, "value": 0.2}, {"index": 7, "value": 1}])
+    assert call("undo_last")["ok"]
+    assert (params()[(3, 0, 1)], params()[(3, 0, 7)]) == (0.4, 0.0)
+
+
+def test_the_name_is_left_out_of_the_shown_value(call):
+    p = sys.modules["plugins"]
+    p._param_names[(3, 0, 7)] = "Module 1: Mix"
+    p._displays[(3, 0, 7)] = lambda v: f"Module 1: Mix: {v * 100:.0f}%"
+    assert call("get_plugin_params", track=3, slot=1, name_contains="mix")["params"][0]["display"] == "0%"
+
+
+def test_list_choices_puts_the_control_back(call):
+    a_menu(["Off", "On"])
+    assert call("list_choices", track=3, slot=1, plugin="Pro-Q 3", parameter=7)["choices"] == ["Off", "On"]
+    assert params()[(3, 0, 7)] == 0.1
+    assert "not Pro-L 2" in call.error("list_choices", track=3, slot=1, plugin="Pro-L 2", parameter=7)
+
+
+@pytest.mark.parametrize("change", [{}, {"value": 0.5, "choice": "On"}, {"choice": " "}, {"choice": "On", "unit": "dB"}])
+def test_a_change_is_a_value_or_a_choice(call, change):
+    assert "either a value or a choice" in call.error(
+        "set_plugin_params", track=3, slot=1, plugin="Pro-Q 3", changes=[{"index": 1, **change}])
 
 
 @pytest.mark.parametrize("args, message", [
@@ -351,12 +498,12 @@ def test_rename_checks_its_input(call):
 def test_watch_levels(call):
     import time
     assert "start first" in call.error("watch_levels", action="finish")
-    mixer().peaks = {0: 1.4, 1: 1.0, 2: 0.1}
+    mixer().peaks = {0: 1.0873, 1: 1.0, 2: 0.1}
     assert call("watch_levels", action="start")["started_playback"] is True
     time.sleep(0.3)
     out = call("watch_levels", action="finish")
     assert out["master_peak_db"] == 2.9
-    assert [(t["name"], t["peak_db"]) for t in out["tracks"]] == [("Kick", 0.0), ("Bass", -20.0)]
+    assert [(t["name"], t["peak_db"]) for t in out["tracks"]] == [("Kick", 0.0), ("Bass", -39.1)]
     assert "2.9 dB over 0" in out["findings"][0]["problem"]
     assert "about 4 dB, starting with Kick" in out["findings"][0]["suggestion"]
     assert call("get_mixer")["playing"] is False
@@ -376,7 +523,7 @@ def test_analyze_wav_file_handles_silence(call, tmp_path):
         w.setframerate(48000)
         w.writeframes(b"\0" * 48000 * 4 * 2)
     assert call("analyze_audio", wav_path=str(path))["duration_s"] == 2.0
-    assert "Not a WAV" in call.error("analyze_audio", wav_path=str(tmp_path / "x.txt"))
+    assert "isn't a sound file" in call.error("analyze_audio", wav_path=str(tmp_path / "x.txt"))
 
 
 def test_capture_gives_up_when_no_sound_arrives(monkeypatch):
@@ -410,7 +557,7 @@ def test_server_over_stdio_without_the_desktop_app(tmp_path):
             tools = {t.name for t in (await c.list_tools()).tools}
             return tools, await c.call_tool("fl_status", {})
     tools, status = anyio.run(go)
-    assert tools == TOOLS
+    assert tools == set(tool_list.EVERYDAY)
     assert "not installed" in status.content[0].text
 
 
@@ -473,11 +620,12 @@ def studio(tmp_path, fl):
 
 def test_find_plugins(studio):
     out = studio("find_plugins", query="keyboard clicks")
-    assert out["plugins"] == [{"name": "RX 12 De-click", "for": ["click removal"], "vendor": "Someone"}]
+    assert out["go_to"] == {"click removal": [{"plugin": "RX 12 De-click", "why": "widely used"}]} and not out["others"]
     assert "click removal" in out["jobs_to_search"]
     overview = studio("find_plugins")
-    assert overview["installed"] == 2 and overview["by_job"]["compressor"] == 1
-    assert "Andrew Scheps" in studio("find_plugins", query="compressor")["plugins"][0]["in_notes_about"]
+    assert overview["installed"] == 2 and overview["go_to"]["compressor"] == ["CLA-76 Stereo"]
+    assert "Andrew Scheps" in studio("find_plugins", query="compressor")["go_to"]["compressor"][0]["why"]
+    assert studio("find_plugins", query="Someone")["others"][0]["vendor"] == "Someone"
 
 
 def test_find_plugins_without_a_list(call):

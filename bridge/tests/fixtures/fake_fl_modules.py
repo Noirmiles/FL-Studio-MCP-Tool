@@ -68,6 +68,15 @@ class FakeMixer:
     def isTrackSlotsEnabled(self, track): return int(self._image("slots", track))
     def enableTrackSlots(self, track, value): self._set_image("slots", track, value)
 
+    # recording: armed track -> the file it records to. FL names it when it is armed.
+    def _armed(self): return self.__dict__.setdefault("armed", {})
+    def isTrackArmed(self, track): return int(track in self._armed())
+    def armTrack(self, track):
+        """Toggles, matching real FL API."""
+        if self._armed().pop(track, None) is None:
+            self.armed[track] = "%s/Take_Insert %d.wav" % (self.__dict__.get("recorded", "C:/Recorded"), track)
+    def getTrackRecordingFileName(self, track): return self._armed().get(track, "")
+
     # Effect slots: despite the name, state 1 means the effect is ON.
     def getPluginMuteState(self, track, slot): return 0 if (track, slot) in self._effects_off else 1
 
@@ -200,9 +209,9 @@ class FakePlugins:
     def nextPreset(self, track, slot): self._turn(track, slot, 1)
     def prevPreset(self, track, slot): self._turn(track, slot, -1)
 
-    def getName(self, track, slot, kind):
+    def getName(self, track, slot, kind, index=0):
         assert kind == 6, "only the preset's name is simulated"
-        return (self._presets(track, slot) or [""])[0]
+        return (self._presets(track, slot) or [""])[index]
 
     # ---- param read / write ----
     def setParamValue(self, value, paramIndex, track, slot):
@@ -229,12 +238,16 @@ class FakeGeneral:
         self.undo = []      # how to take back each change
 
     def getVersion(self): return 40
+    def getProjectTitle(self): return "My Song"
     def getChangedFlag(self): return self.changed
     def getUndoLevelHint(self): return "%d/%d" % (self.level, self.steps)
     def getUndoHistoryPos(self): return self.steps
     def undoUp(self):
+        if self.level > self.steps:
+            return
         self.undo[self.steps - self.level]()
         self.level += 1
+    def undoDown(self): self.level = max(1, self.level - 1)      # what was undone isn't put back here
 
     def did(self, restore):
         """Something was changed that FL can undo."""
@@ -242,7 +255,10 @@ class FakeGeneral:
         self.level, self.changed = 1, 1
         self.undo[self.steps - 1:] = [restore]
     def getRecPPQ(self): return 96
-    def getRecPPB(self): return 384
+    signature = (4, 4)
+    def getRecPPB(self): return 96 * 4 * self.signature[0] // self.signature[1]
+    def setNumerator(self, value): self.signature = (value, self.signature[1])
+    def setDenominator(self, value): self.signature = (self.signature[0], value)
 
     def processRECEvent(self, event, value, flags):
         """The tempo, swing, an effect's on/off light (REC_Plug_Mute) and mix, and the tracks' EQ."""
@@ -284,17 +300,30 @@ class FakeTransport:
 
     def globalTransport(self, command, value):
         import sys
-        assert command == 90, "only the piano roll's menu is simulated"
-        sys.modules["ui"].menu = True
+        ui = sys.modules["ui"]
+        if command == 110:
+            ui.metronome = not ui.metronome
+        elif command == 115:
+            ui.count_in = not ui.count_in
+        else:
+            assert command == 90, "only the piano roll's menu is simulated"
+            ui.menu = True
+
+    speed = 1.0
+    def setPlaybackSpeed(self, speed): self.speed = speed
+    on_record = on_play = staticmethod(lambda: None)        # FL's windows
 
     # --- Transport write APIs (Phase 3, Task 5) -------------------------
     def start(self):
         """Toggles play/pause, matching real FL API."""
         self._playing = not self._playing
+        self.on_play()
     def stop(self): self._playing = False
     def record(self):
         """Toggles record-arm, matching real FL API."""
         self._recording = not self._recording
+        if self._recording:
+            self.on_record()
 
 
 class FakeChannels:
@@ -374,7 +403,17 @@ class FakePatterns:
     def patternNumber(self): return self.number
     def patternMax(self): return max(self.names, default=1)
     def isPatternDefault(self, index): return index not in self.names
-    def getPatternLength(self, index): return 16
+    def getPatternLength(self, index): return self.__dict__.setdefault("lengths", {}).get(index, 16)
+    def setPatternLength(self, index, steps): self.__dict__.setdefault("lengths", {})[index] = steps     # not undoable
+    def getChannelLoopStyle(self, index, channel): return self.__dict__.setdefault("loops", {}).get((index, channel), 0)
+    def setChannelLoop(self, channel, steps): self.__dict__.setdefault("loops", {})[self.number, channel] = steps
+
+    def clearPattern(self, index):
+        import sys
+        grid = sys.modules["channels"].grid
+        old = {s for s in grid if s[0] == index}
+        grid -= old
+        sys.modules["general"].did(lambda: grid.update(old))
     def getPatternName(self, index): return self.names.get(index, "Pattern %d" % index)
     def setPatternName(self, index, name): self.names[index] = name
     def getPatternColor(self, index): return self.colors.get(index, 0x485156)
@@ -408,7 +447,9 @@ class FakeUI:
         self.steals_focus = 0   # how many times another window takes the focus back
 
     bar, track, zoom = 1, 1, 0      # the playlist's view
-    def showWindow(self, window): pass
+    def showWindow(self, window): self.shown = window
+    def setHintMsg(self, text): self.hint = text
+    def getVersion(self): return "Producer Edition v21.2.3 [build 4004]"
     def horZoom(self, by): self.zoom += by
 
     def scrollWindow(self, window, value, across):
@@ -429,6 +470,9 @@ class FakeUI:
     def openEventEditor(self, event, mode): self.channel = None if self.channel == event else event
     def getVisible(self, window): return self.channel is not None
     def getHintMsg(self): return self.hint
+    metronome = count_in = False
+    def isMetronomeEnabled(self): return int(self.metronome)
+    def isPrecountEnabled(self): return int(self.count_in)
     def showPicker(self, x, category): self.picker = category
 
 
@@ -450,6 +494,13 @@ class FakeArrangement:
     def getMarkerName(self, index):
         names = [self.markers[at] for at in sorted(self.markers)]
         return names[index] if index < len(names) else ""
+
+    def jumpToMarker(self, delta, select):
+        import sys
+        places = sorted(self.markers)
+        song = sys.modules["transport"]
+        here = max((i for i, at in enumerate(places) if at <= song.getSongPos(2)), default=-1)
+        song.setSongPos(places[(here + delta) % len(places)], 2)
 
     def addAutoTimeMarker(self, at, name):
         import sys

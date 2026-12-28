@@ -1,9 +1,10 @@
 """Finding a knob's setting from what the plugin shows."""
 import math
+from dataclasses import replace
 
 import pytest
 
-from fltune.seek import MAX_STEP, seek
+from fltune.seek import MAX_STEP, entries_of, pick, seek
 
 
 class Knob:
@@ -120,3 +121,102 @@ def test_an_ignored_write_is_repeated(ignores, ok):
     assert result.ok is ok and (ok or "kept its setting (20 ms)" in result.error)
     if ok:
         assert safety.undo_last().ok and safety._client.value == 0.2
+
+
+def menu(*names):
+    return lambda v: names[min(len(names) - 1, int(v * len(names)))]
+
+
+@pytest.mark.parametrize("count", [2, 3, 8, 20, 33, 45])
+def test_every_menu_entry_is_found_with_a_setting_that_gives_it(count):
+    show = menu(*[f"Type {i}" for i in range(count)])
+    entries = entries_of(Knob(show, 0.4).turn)
+    assert list(entries) == [f"Type {i}" for i in range(count)]
+    assert all(show(at) == name for name, at in entries.items())
+
+
+def test_looking_through_a_knob_with_endless_values_ends():
+    knob = Knob(hz, 0.5)
+    entries_of(knob.turn)
+    assert len(knob.path) < 100
+
+
+def test_it_stops_once_the_wanted_entry_shows():
+    knob = Knob(menu("Off", "Warm", "Bright"), 0.0)
+    assert "Warm" in entries_of(knob.turn, " warm ")
+    assert max(knob.path) < 0.5
+
+
+def test_an_entry_can_be_named_in_part_if_only_one_fits():
+    entries = {"Low shelf": 0.1, "High shelf": 0.5, "Notch": 0.9}
+    assert pick(entries, "NOTCH") == "Notch" and pick(entries, "low") == "Low shelf"
+    assert pick(entries, "shelf") is None and pick(entries, "") is None and pick(entries, "Bell") is None
+
+
+# --- going straight to a value that was near before ---
+
+class Curved:
+    """One control whose text follows `show`, with nothing delayed."""
+
+    def __init__(self, show, at=0.2):
+        self.show, self.at, self.writes = show, at, []
+
+    def get_params(self, indices, track=None, slot=None):
+        from fltune.fl_client import ParamInfo, PluginInfo
+        return PluginInfo(track=track, slot=slot, plugin_name="EQ", params=[ParamInfo(3, "Freq", self.at, self.show(self.at))])
+
+    def set_params(self, writes, track=None, slot=None, expect_plugin=None):
+        from fltune.fl_client import ParamBatch, ParamWriteResult
+        before, self.at = self.at, writes[0][1]
+        self.writes.append(self.at)
+        return ParamBatch(track, slot, "EQ", [ParamWriteResult(3, True, value=self.at, before=before)])
+
+
+def ask(safety, target, unit="Hz"):
+    from fltune.curves import Physical
+    return safety.set_params([(3, Physical(target, unit))], track=1, slot=0, settle=True).results[0]
+
+
+def test_the_second_time_it_goes_straight_there():
+    from fltune.safety import SafetyLayer
+    plugin = Curved(hz)
+    safety = SafetyLayer(plugin, settle_s=0)
+    assert ask(safety, 1000).ok
+    first = len(plugin.writes)
+    plugin.at, plugin.writes = 0.9, []
+    result = ask(safety, 995)
+    assert result.ok and float(result.display.split()[0]) == pytest.approx(995, rel=0.003)
+    assert result.before == 0.9 and len(plugin.writes) <= 3 < first
+    safety.undo_last()
+    assert plugin.at == 0.9
+
+
+def test_what_it_remembers_is_dropped_when_the_control_means_something_else():
+    from fltune.safety import SafetyLayer
+    plugin = Curved(hz)
+    safety = SafetyLayer(plugin, settle_s=0)
+    ask(safety, 1000)
+    plugin.show = lambda v: "%.1f Hz" % (20 + 1980 * v)     # another switch changed its range
+    plugin.at, plugin.writes = 0.3, []
+    result = ask(safety, 1000)
+    assert result.ok and result.display == "1000.0 Hz"
+    assert max(plugin.writes[1:]) < 0.6                     # searched from where it was, in small steps
+
+
+def test_a_text_that_passes_by_is_not_taken_for_the_result(monkeypatch):
+    """The text can go through the wanted value while it follows the knob."""
+    from fltune import safety as module
+    from fltune.safety import SafetyLayer
+    plugin, passing = Curved(hz, 0.5), []
+    real = module._Knob.turn
+
+    def turn(knob, value):
+        there, text = real(knob, value)
+        if not passing and value > 0.52:
+            passing.append(value)
+            return there, "1000.0 Hz"
+        return there, text
+    monkeypatch.setattr(module._Knob, "turn", turn)
+    result = ask(SafetyLayer(plugin, settle_s=0), 1000)
+    assert passing and result.display == hz(plugin.at)        # what it really shows
+    assert result.ok and plugin.at == pytest.approx(0.5663, abs=0.001)

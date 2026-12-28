@@ -57,13 +57,16 @@ except ImportError:         # FL 21: replaced by the small versions below
     json = None
 
 # Bump when an op changes, so the app can spot an outdated installed copy.
-SCRIPT_VERSION = 10
+SCRIPT_VERSION = 13
 
-# FL scripts run as exec()'d strings, so __file__ is undefined.
-BRIDGE_DIR = "" if _os is None else (
+# FL scripts run as exec()'d strings, so __file__ is undefined. Installing the
+# script fills in the folder it is in, which needn't be the usual one.
+INSTALLED_IN = ""
+BRIDGE_DIR = "" if _os is None else INSTALLED_IN or (
     _os.environ.get("USERPROFILE", "")
     + "\\Documents\\Image-Line\\FL Studio\\Settings\\Hardware\\FLTune Support"
 )
+_SEP = "/" if BRIDGE_DIR.startswith("/") else "\\"      # a Mac's folders start with /
 
 _ID_CHARS = frozenset("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_-")
 
@@ -254,7 +257,7 @@ def OnInit():
         _os.listdir(BRIDGE_DIR)
         info = _get_info({})
         info["python"] = sys.version
-        _write_text(BRIDGE_DIR + "\\script_status.json", _dumps(info) + "\n")
+        _write_text(BRIDGE_DIR + _SEP + "script_status.json", _dumps(info) + "\n")
     except Exception as exc:  # noqa: BLE001
         print("[FLTune] cannot use %s: %r (Python %s)" % (BRIDGE_DIR, exc, sys.version))
         return
@@ -300,6 +303,8 @@ _SYSEX_REQUEST, _SYSEX_REPLY = 1, 2
 _SYSEX_CHUNK = 480
 _MAX_PARTIAL = 8
 _partial = {}       # message id -> {index: bytes}
+_MAX_ANSWERS = 8
+_answers = {}       # request id -> its answer, or None while it runs
 
 
 def _receive_sysex(msg):
@@ -335,7 +340,16 @@ def _receive_sysex(msg):
     if not device.isAssigned():
         print("[FLTune] no MIDI output is linked, so requests are ignored")
         return True
-    data = _answer(req, req_id).encode("ascii")
+    # Messages get lost now and then, so the app repeats a request it got no
+    # answer to. Answer again, but never do it again.
+    if req_id not in _answers:
+        while len(_answers) >= _MAX_ANSWERS:
+            del _answers[next(iter(_answers))]
+        _answers[req_id] = None
+        _answers[req_id] = _answer(req, req_id).encode("ascii")
+    data = _answers.get(req_id)
+    if data is None:
+        return True         # still running (a menu is open); it answers when done
     count = max(1, (len(data) + _SYSEX_CHUNK - 1) // _SYSEX_CHUNK)
     for i in range(count):
         head = bytes([_SYSEX_REPLY]) + tag + bytes([i >> 7, i & 127, count >> 7, count & 127])
@@ -367,7 +381,7 @@ def _drain_pending_requests():
         req_id_candidate = name[len("request."):-len(".json")]
         if req_id_candidate in _seen_ids:
             continue
-        req_path = BRIDGE_DIR + "\\" + name
+        req_path = BRIDGE_DIR + _SEP + name
         _process_one_request(req_path, name, req_id_candidate)
 
 
@@ -424,7 +438,7 @@ def _process_one_request(req_path, name, req_id_candidate):
     # Write the response directly. We can't os.replace, so the app
     # detects partial-write races by checking that the body parses as
     # JSON and ends with our terminator newline.
-    resp_path = BRIDGE_DIR + "\\response.%s.json" % req_id
+    resp_path = BRIDGE_DIR + _SEP + "response.%s.json" % req_id
     try:
         _write_text(resp_path, data + "\n")  # newline = completion marker
     except OSError as exc:
@@ -564,6 +578,14 @@ def _dispatch(req):
         return _select_time(req)
     if op == "control":
         return _control(req)
+    if op == "time_signature":
+        return _time_signature(req)
+    if op == "playback_speed":
+        return _playback_speed(req)
+    if op == "armed_tracks":
+        return _armed_tracks(req)
+    if op == "step_history":
+        return _step_history(req)
     if op == "step_details":
         return _step_details(req)
     if op == "get_markers":
@@ -574,8 +596,12 @@ def _dispatch(req):
         return _clone_pattern(req)
     if op == "preset":
         return _preset(req)
+    if op == "preset_names":
+        return _preset_names(req)
     if op == "play_note":
         return _play_note(req)
+    if op == "api":
+        return _api(req)
     if op == "undo_step":
         return _undo_step(req)
     return {"status": "error", "message": "unknown op: %r" % op}
@@ -1853,6 +1879,53 @@ def _undo_step(req):
         return {"status": "error", "message": "could not undo: %s" % exc}
 
 
+def _step_history(req):
+    """One step back or forward in FL's own undo history."""
+    try:
+        (general.undoDown if req.get("redo") is True else general.undoUp)()
+        return {"status": "ok"}
+    except Exception as exc:  # noqa: BLE001
+        return {"status": "error", "message": "could not step FL's undo history: %s" % exc}
+
+
+# --- Playing and recording ------------------------------------------------
+
+def _time_signature(req):
+    beats, beat_value = req.get("beats"), req.get("beat_value")
+    if not isinstance(beats, int) or not 1 <= beats <= 16 or beat_value not in (1, 2, 4, 8, 16):
+        return {"status": "error", "message": "beats must be 1..16 and beat_value 1, 2, 4, 8 or 16"}
+    if not hasattr(general, "setNumerator"):
+        return {"status": "error", "message": "this version of FL Studio can't change the time signature from "
+                                              "outside. Set it in Options > Project general settings"}
+    try:
+        general.setNumerator(beats)
+        general.setDenominator(beat_value)
+        return {"status": "ok"}
+    except Exception as exc:  # noqa: BLE001
+        return {"status": "error", "message": "could not set the time signature: %s" % exc}
+
+
+def _playback_speed(req):
+    speed = req.get("speed")
+    if isinstance(speed, bool) or not isinstance(speed, (int, float)) or not 0.25 <= speed <= 4:
+        return {"status": "error", "message": "speed must be 0.25..4"}
+    try:
+        transport.setPlaybackSpeed(float(speed))
+        return {"status": "ok"}
+    except Exception as exc:  # noqa: BLE001
+        return {"status": "error", "message": "could not set the speed: %s" % exc}
+
+
+def _armed_tracks(req):
+    """[track, the file it records to] for each mixer track that is armed."""
+    return {"status": "ok", "tracks": [[i, _name(mixer.getTrackRecordingFileName, i)]
+                                       for i in range(mixer.trackCount()) if mixer.isTrackArmed(i)]}
+
+
+def _press(command):
+    return lambda _: transport.globalTransport(command, 1)
+
+
 # --- Single settings ------------------------------------------------------
 
 # Knobs without a function of their own in FL Studio 21, by event number, with
@@ -1898,6 +1971,13 @@ def _switches():
                           0, 1, (1, _PLAYLIST_TRACKS)),
         "playlist_solo": (playlist.isTrackSolo, _toggle(playlist.isTrackSolo, playlist.soloTrack),
                           0, 1, (1, _PLAYLIST_TRACKS)),
+        "arm": (mixer.isTrackArmed, _toggle(mixer.isTrackArmed, mixer.armTrack), 0, 1, tracks),
+        "metronome": (lambda _: ui.isMetronomeEnabled(),
+                      _toggle(lambda _: ui.isMetronomeEnabled(), _press(110)), 0, 1, (0, 0)),
+        "count_in": (lambda _: ui.isPrecountEnabled(),
+                     _toggle(lambda _: ui.isPrecountEnabled(), _press(115)), 0, 1, (0, 0)),
+        "record": (lambda _: transport.isRecording(),
+                   _toggle(lambda _: transport.isRecording(), lambda _: transport.record()), 0, 1, (0, 0)),
         "song_mode": (lambda _: transport.getLoopMode(),
                       _toggle(lambda _: transport.getLoopMode(), lambda _: transport.setLoopMode()), 0, 1, (0, 0)),
         "position": (lambda _: transport.getSongPos(_IN_TICKS),
@@ -2079,6 +2159,21 @@ def _preset(req):
         return {"status": "error", "message": "could not use the presets: %s" % exc}
 
 
+def _preset_names(req):
+    """The names of a plugin's presets from `first` on, without loading them."""
+    track, slot, first = req.get("track"), req.get("slot"), req.get("first")
+    if not all(isinstance(v, int) for v in (track, slot, first)) or first < 0:
+        return {"status": "error", "message": "bad track, slot or first"}
+    try:
+        found = _name(plugins.getPluginName, track, slot)
+        if not found or req.get("expect_plugin") != found:
+            return {"status": "error", "message": "expected %r there, found %r" % (req.get("expect_plugin"), found)}
+        last = min(first + 100, plugins.getPresetCount(track, slot))
+        return {"status": "ok", "names": [plugins.getName(track, slot, _PRESET_NAME, i) for i in range(first, last)]}
+    except Exception as exc:  # noqa: BLE001
+        return {"status": "error", "message": "could not read the presets: %s" % exc}
+
+
 def _play_note(req):
     index, problem = _same_channel(req)
     if problem:
@@ -2096,7 +2191,7 @@ def _play_note(req):
 # --- Levels ---------------------------------------------------------------
 
 def _get_peaks(req):
-    """Every mixer track's level right now (1.0 is 0 dB), and where the song is."""
+    """Every mixer track's meter right now (see to_db in fltune/mix_check.py), and where the song is."""
     try:
         peaks = [round(max(mixer.getTrackPeaks(t, 0), mixer.getTrackPeaks(t, 1)), 4)
                  for t in range(mixer.trackCount())]
@@ -2106,3 +2201,62 @@ def _get_peaks(req):
                 "position": round(float(transport.getSongPos()), 5)}
     except Exception as exc:  # noqa: BLE001
         return {"status": "error", "message": "could not read the levels: %s" % exc}
+
+
+# --- FL's scripting functions by name --------------------------------------
+
+_MODULES = {"mixer": mixer, "plugins": plugins, "channels": channels, "patterns": patterns, "ui": ui,
+            "general": general, "transport": transport, "device": device, "playlist": playlist,
+            "arrangement": arrangement}
+_MAX_RESULT = 20000
+# Saving is the user's to do, and these would cut the connection.
+_SAVE_COMMANDS = (92, 93)
+_NOT_CALLABLE = ("device.midiOutSysex", "device.createRefreshThread", "device.destroyRefreshThread")
+
+
+def _plain(value, depth=0):
+    """What a function gave back, as something JSON can carry."""
+    if value is None or isinstance(value, (bool, int, str)):
+        return value
+    if isinstance(value, float):
+        return value if value - value == 0 else str(value)
+    if isinstance(value, (list, tuple)) and depth < 4:
+        return [_plain(v, depth + 1) for v in value]
+    return str(value)
+
+
+def _api(req):
+    """List a module's functions, or call one with plain arguments."""
+    name, function, args = req.get("module"), req.get("function"), req.get("args", [])
+    if name == "midi":          # only constants
+        try:
+            import midi         # type: ignore
+        except ImportError:
+            return {"status": "error", "message": "this version of FL Studio doesn't have the midi module"}
+        found = midi
+    else:
+        found = _MODULES.get(name)
+    if found is None:
+        return {"status": "error", "message": "there is no module %r" % name}
+    if function is None:
+        prefix = str(req.get("starts_with") or "").lower()
+        names = [n for n in dir(found) if not n.startswith("_") and n.lower().startswith(prefix)]
+        if name == "midi":
+            return {"status": "ok", "constants": dict(
+                [n, getattr(found, n)] for n in names[:400] if isinstance(getattr(found, n), (int, float, str)))}
+        return {"status": "ok", "functions": [n for n in names if callable(getattr(found, n))]}
+    call = getattr(found, function, None) if isinstance(function, str) and not function.startswith("_") else None
+    full = "%s.%s" % (name, function)
+    if not callable(call) or name == "midi":
+        return {"status": "error", "message": "this version of FL Studio has no %s" % full}
+    if not isinstance(args, list) or any(not isinstance(a, (bool, int, float, str)) for a in args):
+        return {"status": "error", "message": "args must be a list of numbers, texts and true or false"}
+    if full in _NOT_CALLABLE or full == "transport.globalTransport" and args and int(args[0]) in _SAVE_COMMANDS:
+        return {"status": "error", "message": "%s can't be used that way from here" % full}
+    try:
+        result = _plain(call(*args))
+    except Exception as exc:  # noqa: BLE001
+        return {"status": "error", "message": "%s: %s" % (full, exc)}
+    if len(str(result)) > _MAX_RESULT:
+        return {"status": "error", "message": "%s gave back too much" % full}
+    return {"status": "ok", "result": result}

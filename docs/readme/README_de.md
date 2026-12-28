@@ -38,7 +38,7 @@ MCP ist der Standard, mit dem KI-Apps andere Programme nutzen. Dieser Server ver
 
 ## Benötigte Software
 
-- Windows (getestet unter Windows 11)
+- Windows (getestet unter Windows 11) oder ein Mac. macOS ist neu und wurde noch nicht mit FL Studio getestet
 - [FL Studio](https://www.image-line.com/fl-studio-download/) (getestet mit 2026 und 21.2.3)
 - uv (kostenlos): in PowerShell `winget install --id=astral-sh.uv -e`. Öffne danach ein neues PowerShell-Fenster
 - [loopMIDI](https://www.tobias-erichsen.de/software/loopmidi.html) (kostenlos)
@@ -71,9 +71,15 @@ Frag dann: *„Ist FL Studio verbunden?“*
 
 **Speichere dein Projekt, bevor eine KI es ändert.**
 
+## Eigene Recherche importieren
+
+Deine KI kann auch deine eigenen Mixing-Notizen durchsuchen. Öffne **FL Tune Support**, klicke auf **Your research** und dann auf **Import a folder...**. Gelesen werden `.md`-, `.txt`-, `.csv`-, `.html`- und `.docx`-Dateien. Deine Notizen bleiben auf deinem PC; nur die Abschnitte, die eine Suche findet, gehen an deine KI-App. Noch keine Notizen? Mit **Copy template for AI** kopierst du eine [Vorlage](../research-template.md), die jede KI ausfüllen kann. Plugins, die deine Notizen empfehlen, wählt deine KI zuerst.
+
+<img src="../assets/show-research.jpg" alt="Die KI fügt der Stimme einen Hall mit den Werten aus deinen Notizen hinzu" width="800">
+
 ## Grenzen
 
-- Es kann nicht aufnehmen und einen fertigen Song nicht in Stems trennen.
+- Es kann einen fertigen Song nicht in Stems trennen.
 - Hz, dB, ms und % funktionieren bei Plugins, die eine Zahl anzeigen.
 - Bisher nur mit Claude Code getestet. ChatGPT im Browser kann sich noch nicht verbinden. Die ChatGPT-Desktop-App und andere Apps sollten funktionieren, sind aber noch nicht getestet.
 - Die Analyse nimmt 4 bis 16 Sekunden lang alles auf, was über die Windows-Standardausgabe läuft, misst es auf deinem PC und löscht die Aufnahme.

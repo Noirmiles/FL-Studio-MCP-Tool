@@ -135,6 +135,47 @@ def test_nothing_added(setup):
     assert leftovers(library) == []
 
 
+@pytest.mark.parametrize("kind, name", [(EFFECT, "Fruity Parametric EQ"), (INSTRUMENT, "FLEX")])
+def test_a_plugin_fl_ignored_once_is_added_the_second_time(setup, kind, name):
+    adder, library, window = setup
+    tries = []
+
+    def ignored_once():
+        tries.append(1)
+        if len(tries) == 2:
+            window.load(name, name + "  ", kind == EFFECT)
+    window.after_enter = ignored_once
+    add = (lambda p: adder.add_effect(p, 5)) if kind == EFFECT else adder.add_instrument
+    assert add(library.get(name, kind)).plugin_name == name
+    assert len(tries) == 2 and leftovers(library) == []
+
+
+def test_no_second_try_while_fl_is_busy_or_shows_a_message(setup, monkeypatch):
+    adder, library, window = setup
+    tries = []
+    window.after_enter = lambda: tries.append(1)
+    monkeypatch.setattr(adder, "_load_timeout", 0.1)
+    real, plugin = adder._client.get_all_plugins, library.get("Fruity Parametric EQ", EFFECT)
+
+    def busy():
+        if tries:
+            raise FLClientError("Timed out")
+        return real()
+    monkeypatch.setattr(adder._client, "get_all_plugins", busy)
+    with pytest.raises(PluginAddError):
+        adder.add_effect(plugin, 5)
+    assert len(tries) == 1
+    monkeypatch.setattr(adder._client, "get_all_plugins", real)
+
+    def message():
+        tries.append(1)
+        window.waiting_message = "Warning"
+    window.after_enter = message
+    with pytest.raises(PluginAddError, match="Warning"):
+        adder.add_effect(plugin, 5)
+    assert len(tries) == 2
+
+
 def test_wrong_plugin_is_switched_off_and_reported(setup):
     adder, library, window = setup
     window.after_enter = lambda: window.load("Fruity Limiter", "Fruity Limiter", True)
@@ -222,6 +263,36 @@ def test_the_real_window_search_runs():
     window = plugin_adder.PickerWindow()
     assert window.is_open() in (True, False)
     window.message()
+
+
+def test_what_the_user_types_meanwhile_does_not_spoil_the_search(setup):
+    adder, library, window = setup
+    window.stray = "wwwwww"         # walking in a game
+    assert adder.add_effect(library.get("Fruity Parametric EQ", EFFECT), 5).slot == 0
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="needs Windows")
+def test_the_picker_loses_the_keyboard_and_stray_letters(monkeypatch):
+    window, did = plugin_adder.PickerWindow(), []
+    monkeypatch.setattr(window, "_find", lambda name: 7)
+
+    class User32:
+        GetWindowThreadProcessId = staticmethod(lambda hwnd, _: 70)
+        AttachThreadInput = staticmethod(lambda ours, theirs, on: did.append(("join", theirs, on)) or True)
+        SetFocus = staticmethod(lambda hwnd: did.append(("focus", hwnd)))
+        PostMessageW = staticmethod(lambda hwnd, message, key, _: did.append((hwnd, message, key)))
+    window._user32 = User32
+    window.start_clean()
+    assert did[:3] == [("join", 70, True), ("focus", None), ("join", 70, False)]
+    assert len(did) > 20 and set(did[3:]) == {(7, 0x102, 8)}
+
+
+def test_vfx_plugins_come_inside_patcher(setup):
+    adder, library, window = setup
+    add_plugin(library.database, "VFX Envelope")
+    window.after_enter = lambda: window.load("Patcher", "Patcher", True)
+    added = adder.add_effect(library.get("VFX Envelope", EFFECT), 5)
+    assert (added.plugin_name, added.track, added.slot) == ("Patcher", 5, 0)
 
 
 def test_the_users_window_comes_back(setup):

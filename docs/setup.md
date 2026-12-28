@@ -1,7 +1,8 @@
 # Setup guide
 
 This takes you from nothing to an AI that can work your FL Studio mixer. You
-don't need to know how to code. It works on Windows with any FL Studio build
+don't need to know how to code. **On a Mac, [start here](#on-a-mac) instead.** It works on
+Windows with any FL Studio build
 that has **MIDI settings** and MIDI scripting, and has been tested in FL Studio
 21.2.3 and FL Studio 2026.
 
@@ -63,20 +64,22 @@ uvx fl-studio-mcp-tool setup
 ```
 
 It copies `device_fltune.py` into
-`Documents\Image-Line\FL Studio\Settings\Hardware\FLTune Support\` and adds
+`Documents\Image-Line\FL Studio\Settings\Hardware\FLTune Support\` (or the same place
+in your own FL Studio folder, if you moved it) and adds
 **FL Tune Support** to your Start menu.
 
 **FL Tune Support** shows a light for each part of the setup. Open it now and
-leave it open while you do the next steps:
+leave it open while you do the next steps. Once everything works, **Setup** folds away.
+Click it to look inside.
 
-<img src="assets/status-window.png" alt="The FL Tune Support window. loopMIDI, the FLTune-Midi port, the FL Studio script, FL Studio and Your plugins have green lights. The AI app light is gray, with a Show me how button." width="420" />
+<img src="assets/status-window-setup.png" alt="The FL Tune Support window says 1 thing to fix. Setup is open and lists its five parts. loopMIDI has a red light and an Open button." width="420" />
 
 - **Green:** ready.
 - **Red:** needs fixing. Where there's a button, it fixes the problem or opens
   the right part of this guide.
 - **Gray:** waiting for another step, or not needed.
 
-**Your plugins** counts the plugins FL Studio knows about. Click **See list** to
+**Your plugins** counts the plugins FL Studio knows about. Click it to
 see them sorted by what they do. If one is missing, open **Options > Manage
 plugins** in FL Studio and click **Find installed plugins**, then press
 **Rescan** in the list.
@@ -203,6 +206,45 @@ Open a project, save it, and ask your AI:
 
 If the first one fails, the answer says what to fix. You can also open **FL Tune
 Support** from the Start menu and look for a red light.
+
+## On a Mac
+
+Mac support is new, and nobody has tried it with FL Studio on a Mac yet. Please
+[say how it goes](https://github.com/Noirmiles/FL-Studio-MCP-Tool/issues), good or bad.
+
+1. Open FL Studio once, then close it.
+2. Install uv. Open **Terminal**, paste this and press Return. Then open a new Terminal
+   window:
+
+   ```bash
+   curl -LsSf https://astral.sh/uv/install.sh | sh
+   ```
+
+3. Make the MIDI port. Open **Audio MIDI Setup**, choose **Window > Show MIDI Studio** and
+   double-click **IAC Driver**. Tick **Device is online**, click **+** under the ports, and
+   name the new one `FLTune-Midi`.
+4. Install the server, one line at a time:
+
+   ```bash
+   uv tool install --python 3.13 fl-studio-mcp-tool
+   ```
+
+   ```bash
+   uvx fl-studio-mcp-tool setup
+   ```
+
+5. Start FL Studio and open its MIDI settings. Select the `FLTune-Midi` input, turn on
+   **Enable** and set **Controller type** to **FLTune Support**. FL Studio 21 needs
+   [one extra step](#extra-step-for-fl-studio-21).
+6. For notes: open the piano roll, and in its menu choose **Tools > Scripting > FL Tune
+   Support** once each time you start FL Studio. The server then uses FL Studio's shortcut
+   for running the last script again. macOS asks you to allow your AI app under **System
+   Settings > Privacy & Security > Accessibility**.
+7. [Connect your AI app](#5-connect-your-ai-app). If the app can't find `uvx`, run
+   `which uvx` in Terminal and use the full path it prints.
+
+The [server reference](../bridge/README.md#on-a-mac) lists what doesn't work on a Mac yet.
+There is no status window there; ask your AI *"Is FL Studio connected?"* instead.
 
 ## Updating from an older version
 

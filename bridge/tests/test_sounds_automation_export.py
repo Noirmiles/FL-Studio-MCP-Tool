@@ -94,7 +94,9 @@ RISE = [{"bar": 3, "value": 0.2}, {"bar": 5, "value": 0.9}, {"bar": 5, "value": 
         {"bar": 6.5, "value": 0.4, "curve": 0.5}]
 
 
-def test_a_knob_is_automated_and_undone(room):
+@pytest.mark.parametrize("own_menu", [False, True])       # as Edison has
+def test_a_knob_is_automated_and_undone(room, own_menu):
+    room.windows.own_menu = own_menu
     out = room("automate", track=2, slot=2, parameter=1, points=RISE)
     assert out["clip"] == {"track": 1, "bar": 3, "bars": 4} and out["channel"] == 3
     assert [(p["bars_in"], p["value"]) for p in out["points"]] == [(0, 0.2), (2, 0.9), (2, 0.2), (3.5, 0.4), (4, 0.4)]
@@ -104,6 +106,12 @@ def test_a_knob_is_automated_and_undone(room):
     assert (clip["kind"], clip["name"]) == ("automation", "Reverb - Size")
     assert room("undo_last")["ok"]
     assert rack() == ["Kick", "Clap"] and sorted(room.windows.clips) == sorted(SONG)
+
+
+def test_a_submenu_the_mouse_opened_is_closed_first(room):
+    room.windows.pops_open = True
+    room("automate", setting="volume", track=2, points=[{"bar": 1, "value": 0.2}, {"bar": 2, "value": 0.8}])
+    assert not room.windows.pops_open and not room.windows.submenu
 
 
 @pytest.mark.parametrize("where", [{"track": 3}, {"channel": 1}])

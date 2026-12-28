@@ -33,13 +33,15 @@ CURVES_DIR = Path(__file__).parent / "data" / "curves"
 
 _DIGITS = re.compile(r"\d+")
 _NUMBER = re.compile(r"[-+]?\d+(?:\.\d+)?")
+_SPLIT_K = re.compile(r"(?<=\d)\s*k\s*Hz\b", re.I)     # "1.93k Hz", from Brainworx
 _SUFFIX = re.compile(r"\s*([^\s\[\](){}/|,;]*)")
 
 # Units the model or a plugin display may use -> (canonical unit, multiplier).
 _UNIT_ALIASES = {
     "hz": ("Hz", 1.0), "khz": ("Hz", 1000.0),
     "db": ("dB", 1.0),
-    "ms": ("ms", 1.0), "s": ("ms", 1000.0), "sec": ("ms", 1000.0),
+    "ms": ("ms", 1.0), "msec": ("ms", 1.0), "msecs": ("ms", 1.0),
+    "s": ("ms", 1000.0), "sec": ("ms", 1000.0), "secs": ("ms", 1000.0), "second": ("ms", 1000.0), "seconds": ("ms", 1000.0),
     "%": ("%", 1.0),
 }
 
@@ -49,6 +51,12 @@ class Physical:
     """A write expressed in real units, e.g. Physical(250.0, "Hz")."""
     target: float
     unit: str
+
+
+@dataclass(frozen=True)
+class Choice:
+    """A write that picks a menu entry by the text the plugin shows, e.g. Choice("Low shelf")."""
+    text: str
 
 
 def canonical_unit(unit: str) -> tuple[str, float]:
@@ -72,7 +80,7 @@ def parse_display(text: str, prefer: str = "") -> Optional[tuple[float, str]]:
     like '50% [-9.0 dB]': `prefer` picks the one in that unit."""
     if not text:
         return None
-    cleaned = text.replace(",", "").replace("−", "-")
+    cleaned = _SPLIT_K.sub("kHz", text.replace(",", "").replace("−", "-"))
     first = None
     for m in _NUMBER.finditer(cleaned):
         suffix = _SUFFIX.match(cleaned, m.end()).group(1)

@@ -16,6 +16,7 @@ the WAV after analysis.
 from __future__ import annotations
 
 import os
+import sys
 import tempfile
 import wave
 from pathlib import Path
@@ -60,6 +61,9 @@ def capture_loopback(
     if duration_s <= 0:
         raise AudioCaptureError(f"duration_s must be positive, got {duration_s}")
 
+    if sys.platform != "win32":
+        raise AudioCaptureError("Recording what is playing works only on Windows so far. Export the song in FL Studio "
+                                "and measure the file instead.")
     try:
         import pyaudiowpatch as pyaudio
     except ImportError as exc:

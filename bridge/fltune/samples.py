@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import os
 import re
+import sys
 import wave
 from dataclasses import dataclass
 from pathlib import Path
@@ -33,6 +34,9 @@ class Sound:
 
 def browser_folders() -> list[Path]:
     """The user's folders in FL Studio's browser, then FL's own packs."""
+    if sys.platform != "win32":
+        from fltune.mac import packs as inside_the_app
+        return inside_the_app()
     import winreg
     found: list[str] = []
     packs: list[str] = []

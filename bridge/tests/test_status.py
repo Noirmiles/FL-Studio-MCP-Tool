@@ -66,7 +66,7 @@ def without(*names):
 
 def test_everything_ready(folder):
     checks = run(folder)
-    assert [c.state for c in checks] == [OK, OK, OK, OK, WAIT, OK, OK]
+    assert [c.state for c in checks] == [OK, OK, OK, OK, WAIT, OK, WAIT, OK]
     assert checks[3].detail == "FL Studio 2026 is answering"
     assert checks[4].detail == "Not needed for FL Studio 2026"
     assert status.summary(checks) == "Ready to mix"
@@ -74,7 +74,7 @@ def test_everything_ready(folder):
 
 def test_no_ai_app_is_not_a_fault(folder):
     checks = run(folder, running=without("fltune-mcp.exe"))
-    assert (checks[6].state, checks[6].action) == (WAIT, "help_ai")
+    assert (checks[7].state, checks[7].action) == (WAIT, "help_ai")
     assert status.summary(checks) == "Ready. Now open your AI app."
 
 
@@ -135,7 +135,7 @@ def test_not_answering(folder):
 
 def test_fl_21_answering(folder):
     checks = run(folder, FakeClient(folder, over_midi=True), major=21)
-    assert [c.state for c in checks] == [OK] * 7
+    assert [c.state for c in checks] == [OK] * 6 + [WAIT, OK]
 
 
 def test_names():
@@ -148,8 +148,8 @@ def test_names():
 def test_windows_lookups():
     assert os.getpid() in status._processes().values() or len(status._processes()) > 5
     assert status.process_path(os.getpid()).lower().endswith(".exe")
-    assert status._file_major(os.path.expandvars(r"%SystemRoot%\System32\notepad.exe")) >= 6
-    assert status._file_major(__file__) is None
+    assert status.file_major(os.path.expandvars(r"%SystemRoot%\System32\notepad.exe")) >= 6
+    assert status.file_major(__file__) is None
 
 
 def test_plugins_are_counted_and_a_missing_list_is_not_a_fault(folder):

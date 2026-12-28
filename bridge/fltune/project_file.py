@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import re
 import struct
+import sys
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Iterable, Iterator, Optional
@@ -158,6 +159,20 @@ def parse(data: bytes) -> Project:
     return project
 
 
+def saved_with(path: Path) -> Optional[int]:
+    """The main version of the FL Studio that saved it, such as 21 or 26."""
+    try:
+        with path.open("rb") as f:
+            data = f.read(4096)
+        header = 8 + struct.unpack_from("<I", data, 4)[0]
+        for event, value in _events(data, header + 8):
+            if event == _VERSION:
+                return int(value.split(b".")[0])
+    except (OSError, IndexError, ValueError, struct.error):
+        pass
+    return None
+
+
 def read(path: Path) -> Project:
     try:
         if path.stat().st_size > MAX_BYTES:
@@ -175,6 +190,8 @@ def file_name(window_title: str) -> Optional[str]:
 
 def recent_projects() -> list[Path]:
     """FL Studio's own list of recent projects, newest first."""
+    if sys.platform != "win32":
+        return []
     import winreg
     found: list[Path] = []
     base = r"Software\Image-Line"

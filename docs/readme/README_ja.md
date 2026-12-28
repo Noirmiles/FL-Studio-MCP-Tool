@@ -38,7 +38,7 @@ MCP は、AI アプリが他のソフトを使うための標準的な仕組み�
 
 ## 必要なソフトウェア
 
-- Windows（Windows 11 で動作確認済み）
+- Windows（Windows 11 で動作確認済み）または Mac。macOS 対応は新しく、FL Studio との動作はまだ確認していません
 - [FL Studio](https://www.image-line.com/fl-studio-download/) （2026 と 21.2.3 で動作確認済み）
 - uv（無料）：PowerShell で `winget install --id=astral-sh.uv -e` を実行し、新しい PowerShell ウィンドウを開きます
 - [loopMIDI](https://www.tobias-erichsen.de/software/loopmidi.html) （無料）
@@ -71,9 +71,15 @@ MCP は、AI アプリが他のソフトを使うための標準的な仕組み�
 
 **AI に変更させる前に、プロジェクトを保存してください。**
 
+## 自分のリサーチを取り込む
+
+AI は、あなた自身のミックスノートも検索できます。**FL Tune Support** を開き、**Your research**、続けて **Import a folder...** をクリックします。`.md`、`.txt`、`.csv`、`.html`、`.docx` ファイルに対応しています。ノートは PC に残り、検索で見つかった部分だけが AI アプリに送られます。 ノートがまだない場合は、**Copy template for AI** でどの AI でも記入できる[テンプレート](../research-template.md)をコピーできます。AI は、ノートで勧められているプラグインを最初に選びます。
+
+<img src="../assets/show-research.jpg" alt="AI がノートの値を使ってボーカルにリバーブを追加" width="800">
+
 ## 制限
 
-- 録音と、完成した曲のステム分離はできません。
+- 完成した曲のステム分離はできません。
 - Hz、dB、ms、% は、数値を表示するプラグインで使えます。
 - 動作確認済みの AI アプリは Claude Code だけです。ブラウザー版の ChatGPT はまだ接続できません。デスクトップ版 ChatGPT などのアプリも動作するはずですが、まだ確認していません。
 - 音声分析は、Windows の既定の出力で鳴っているすべての音を 4〜16 秒録音し、PC 上で測定してから録音を削除します。

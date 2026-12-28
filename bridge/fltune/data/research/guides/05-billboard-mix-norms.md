@@ -16,7 +16,7 @@ Multiple independent corpus measurements converge on **-7 to -9 LUFS integrated*
 These are **documented measurements, not lore**.
 
 ### Streaming normalization
-- Spotify -14 LUFS (down-only)
+- Spotify -14 LUFS (turns loud songs down, and quiet ones up as far as their peaks allow with 1 dB to spare)
 - YouTube -14 LUFS
 - Tidal -14 LUFS
 - Apple Music -16 LUFS via Sound Check (user-optional)

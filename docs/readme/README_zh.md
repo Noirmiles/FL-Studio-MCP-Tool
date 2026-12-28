@@ -38,7 +38,7 @@ MCP 是 AI 应用使用其他程序的标准方式。本服务器把 AI 应用�
 
 ## 所需软件
 
-- Windows（已在 Windows 11 上测试）
+- Windows（已在 Windows 11 上测试）或 Mac。macOS 支持是新增的，尚未与 FL Studio 一起测试
 - [FL Studio](https://www.image-line.com/fl-studio-download/) （已在 2026 和 21.2.3 上测试）
 - uv（免费）：在 PowerShell 中运行 `winget install --id=astral-sh.uv -e`，然后打开一个新的 PowerShell 窗口
 - [loopMIDI](https://www.tobias-erichsen.de/software/loopmidi.html) （免费）
@@ -71,9 +71,15 @@ MCP 是 AI 应用使用其他程序的标准方式。本服务器把 AI 应用�
 
 **让 AI 修改之前，请先保存工程。**
 
+## 导入你自己的资料
+
+AI 也可以搜索你自己的混音笔记。打开 **FL Tune Support**，点击 **Your research**，再点击 **Import a folder...**。支持 `.md`、`.txt`、`.csv`、`.html` 和 `.docx` 文件。笔记保留在你的电脑上，只有搜索到的部分会发送给你的 AI 应用。还没有笔记？点击 **Copy template for AI** 可复制一份任何 AI 都能填写的[模板](../research-template.md)。AI 会优先选择你的笔记推荐的插件。
+
+<img src="../assets/show-research.jpg" alt="AI 按照你笔记中的数值为人声添加混响" width="800">
+
 ## 限制
 
-- 不能录音，也不能把成品歌曲分离成音轨（stems）。
+- 不能把成品歌曲分离成音轨（stems）。
 - Hz、dB、ms 和 % 适用于会显示数值的插件。
 - 目前只在 Claude Code 中测试过。浏览器中的 ChatGPT 还无法连接。ChatGPT 桌面版和其他应用应该可以使用，但尚未测试。
 - 音频分析会录制 Windows 默认输出中播放的所有声音，时长 4 到 16 秒，在你的电脑上测量后删除录音。

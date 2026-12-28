@@ -36,7 +36,8 @@ def version() -> str:
 def clean(text: str) -> str:
     """Without the user's name and home folder."""
     text = re.sub(r"(?i)([a-z]:[\\/]+users[\\/]+)[^\\/\s\"']+", r"\1<user>", text)
-    for name in (os.environ.get("USERNAME", ""), os.environ.get("COMPUTERNAME", "")):
+    text = re.sub(r"(/(?:Users|home)/)[^/\s\"']+", r"\1<user>", text)
+    for name in (os.environ.get("USERNAME", ""), os.environ.get("USER", ""), os.environ.get("COMPUTERNAME", "")):
         if len(name) > 2:
             text = re.sub(rf"(?i)\b{re.escape(name)}\b", "<user>", text)
     return text

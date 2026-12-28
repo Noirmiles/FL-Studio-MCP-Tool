@@ -2,12 +2,14 @@
 menu entry is highlighted, and which switches in the export window are on.
 
 Each window is asked to draw itself, so nothing else on the screen is ever seen,
-and FL can stay in the background. Pictures are looked at here and thrown away.
+and FL can stay in the background. Pictures are looked at here and thrown away,
+except the one the AI app asks for with look_at_fl.
 """
 from __future__ import annotations
 
 import ctypes
 import struct
+import zlib
 from ctypes import wintypes
 from dataclasses import dataclass
 from typing import Optional
@@ -35,6 +37,29 @@ class Picture:
             return None
         rows = [y for y in range(self.height) if self.row(y, left, right) != other.row(y, left, right)]
         return (rows[0], rows[-1]) if rows else None
+
+    def crop(self, left: int, top: int, right: int, bottom: int) -> "Picture":
+        left, top = max(0, left), max(0, top)
+        right, bottom = min(self.width, right), min(self.height, bottom)
+        if right <= left or bottom <= top:
+            return self
+        return Picture(right - left, bottom - top, b"".join(self.row(y, left, right) for y in range(top, bottom)))
+
+    def png(self, longest: int = 1568) -> bytes:
+        """As a PNG file, made smaller if it is larger than an AI can use."""
+        import numpy as np
+        pixels = np.frombuffer(self.data, np.uint8).reshape(self.height, self.width, 4)[:, :, 2::-1]
+        by = -(-max(self.width, self.height) // longest)
+        if by > 1:
+            high, wide = self.height // by, self.width // by
+            pixels = pixels[:high * by, :wide * by].reshape(high, by, wide, by, 3).mean(axis=(1, 3)).astype(np.uint8)
+        high, wide = pixels.shape[:2]
+        rows = np.concatenate([np.zeros((high, 1), np.uint8), pixels.reshape(high, -1)], axis=1).tobytes()
+
+        def part(kind: bytes, data: bytes) -> bytes:
+            return struct.pack(">I", len(data)) + kind + data + struct.pack(">I", zlib.crc32(kind + data))
+        return (b"\x89PNG\r\n\x1a\n" + part(b"IHDR", struct.pack(">2I5B", wide, high, 8, 2, 0, 0, 0))
+                + part(b"IDAT", zlib.compress(rows, 6)) + part(b"IEND", b""))
 
 
 def take(hwnd: int) -> Optional[Picture]:
